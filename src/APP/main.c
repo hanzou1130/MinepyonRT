@@ -16,7 +16,7 @@
 /*-------------------------------------------------------------------------------------------------
     define
 -------------------------------------------------------------------------------------------------*/
-#define I2C_CLOCK_HZ        100000UL
+#define I2C_CLOCK_HZ        555556UL
 
 /*-------------------------------------------------------------------------------------------------
     object
@@ -140,7 +140,7 @@ void    main( void )
     if ( ( Kernel_Create( DisplayThread , 0U ) != KERNEL_OK) ||
          ( Kernel_Create( ThreadA       , 1U ) != KERNEL_OK) ||
          ( Kernel_Create( ThreadB       , 1U ) != KERNEL_OK) ||
-         ( Kernel_Start ( ) != KERNEL_OK))
+         ( KernelStart ( ) != KERNEL_OK))
     {
         for (;;)
         {

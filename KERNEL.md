@@ -3,7 +3,7 @@
 This is a small, shared-address-space scheduler, not a QNX implementation.
 It does not provide QNX APIs, processes, memory protection or message passing.
 
-- Threads are registered before `Kernel_Start`; up to four threads have 2 KiB
+- Threads are registered before `KernelStart`; up to four threads have 2 KiB
   stacks each, plus a separate idle thread.
 - Lower numerical priorities run first. Ready threads at the same priority are
   rotated by the OSTM0 tick. A higher-priority thread waking on a tick preempts

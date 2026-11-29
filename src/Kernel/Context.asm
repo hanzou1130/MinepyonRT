@@ -85,7 +85,7 @@ _Kernel_TickEntry:
     stsr 20, r10, 0
     st.w r10, 136[sp]
     mov sp, r6
-    jarl32 _Kernel_Tick, lp
+    jarl32 _KernelTick, lp
     mov r10, sp
 
 .L.restore:

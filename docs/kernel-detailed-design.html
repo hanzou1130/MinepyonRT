@@ -48,7 +48,7 @@
         <tr><td><code>stacks</code></td><td><code>uint64_t[5][256]</code></td><td>各スレッド2 KiBのスタック領域</td></tr>
         <tr><td><code>threadCount</code></td><td><code>uint8_t</code></td><td>登録されたユーザースレッド数。アイドルを含まない</td></tr>
         <tr><td><code>currentThread</code></td><td><code>volatile uint8_t</code></td><td>現在実行中またはtick処理対象のTCB index</td></tr>
-        <tr><td><code>running</code></td><td><code>volatile uint8_t</code></td><td>Kernel_Start後のSleep/Create判定</td></tr>
+        <tr><td><code>running</code></td><td><code>volatile uint8_t</code></td><td>KernelStart後のSleep/Create判定</td></tr>
         <tr><td><code>tickCount</code></td><td><code>uint32_t</code></td><td>tickごとにインクリメント。桁あふれを許容</td></tr>
       </tbody>
     </table>
@@ -60,7 +60,7 @@
       <thead><tr><th>現在状態</th><th>イベント</th><th>次状態</th><th>処理</th></tr></thead>
       <tbody>
         <tr><td>未登録</td><td>Kernel_Create成功</td><td>READY</td><td>初期スタックフレームを作成し、優先度設定</td></tr>
-        <tr><td>READY</td><td>Kernel_Selectで選択</td><td>READY</td><td>実行開始／tick復帰先となる</td></tr>
+        <tr><td>READY</td><td>KernelDispatcherで選択</td><td>READY</td><td>実行開始／tick復帰先となる</td></tr>
         <tr><td>READY（実行中）</td><td>Kernel_Sleep(ticks)</td><td>SLEEPING</td><td><code>wakeTick = tickCount + ticks</code></td></tr>
         <tr><td>SLEEPING</td><td>tickで起床条件成立</td><td>READY</td><td><code>(int32_t)(tickCount - wakeTick) &gt;= 0</code></td></tr>
         <tr><td>READY（実行中）</td><td>スレッド関数がreturn</td><td>FINISHED</td><td>割込み禁止区間で状態を更新後、戻らないループへ</td></tr>
@@ -71,7 +71,7 @@
 
   <section>
     <h2>3. スレッド選択アルゴリズム</h2>
-    <p><code>Kernel_Select</code>はアイドルindex（<code>threadCount</code>）を初期候補とし、現在indexの次からユーザー数+1件を巡回する。READYかつ現候補より優先度値が小さい場合だけ候補を置換する。</p>
+    <p><code>KernelDispatcher</code>はアイドルindex（<code>threadCount</code>）を初期候補とし、現在indexの次からユーザー数+1件を巡回する。READYかつ現候補より優先度値が小さい場合だけ候補を置換する。</p>
     <pre><code>best = idleIndex
 index = currentThread
 for 1..threadCount+1:
@@ -107,13 +107,13 @@ return best</code></pre>
         <tr><td>OSTM_EIC</td><td><code>0xFFFFB0A8</code></td><td>割込み制御。初期化・tick処理で更新</td></tr>
       </tbody>
     </table>
-    <h3>tick入口 <code>Kernel_Tick(frame)</code></h3>
+    <h3>tick入口 <code>KernelTick(frame)</code></h3>
     <ol>
       <li><code>OSTM0_ClearInterrupt</code> を呼び、OSTM割込み状態をクリアする。</li>
       <li>割込みで中断された現在スレッドのフレームポインタをTCBに保存する。</li>
       <li><code>tickCount</code>を1加算する。</li>
       <li>ユーザースレッドのSLEEPING状態を走査し、符号付き差分で期限到達を判定してREADYにする。</li>
-      <li><code>Kernel_Select</code>で次スレッドを決め、そのフレームポインタを返す。</li>
+      <li><code>KernelDispatcher</code>で次スレッドを決め、そのフレームポインタを返す。</li>
     </ol>
     <p class="note">符号付き差分によるdeadline判定を使うため、Sleep引数は最大 <code>0x7fffffff</code> に制限される。1 msというtick周期は比較値だけでは保証されず、実際のタイマ入力クロックで確認する。</p>
   </section>
@@ -132,7 +132,7 @@ return best</code></pre>
 
   <section>
     <h2>6. RH850コンテキストフレーム</h2>
-    <p>アセンブリは144 bytes（36ワード）を確保する。割込み入口では汎用レジスタ群と制御レジスタ群を保存し、C関数 <code>Kernel_Tick</code> の返すフレームへ切り替えてから <code>eiret</code> する。</p>
+    <p>アセンブリは144 bytes（36ワード）を確保する。割込み入口では汎用レジスタ群と制御レジスタ群を保存し、C関数 <code>KernelTick</code> の返すフレームへ切り替えてから <code>eiret</code> する。</p>
     <table>
       <thead><tr><th>byte offset</th><th>保存内容</th><th>用途</th></tr></thead>
       <tbody>
@@ -157,7 +157,7 @@ return best</code></pre>
       <tbody>
         <tr><td><code>Kernel_Init</code></td><td>登録数、現在index、tick、runningを0にする</td><td>TCB/スタック全体の消去はしない。初期化時に使用する</td></tr>
         <tr><td><code>Kernel_Create</code></td><td>entry/priority/runningを検査後、容量を検査。スタック初期化、TCB設定、登録数を加算</td><td>拒否時に登録数を増やさない</td></tr>
-        <tr><td><code>Kernel_Start</code></td><td>登録数とrunningを検査。割込みを禁止してアイドル作成、最初のスレッド選択、タイマ開始、running設定、ArchStart</td><td>タイマ開始失敗時はPSWを復元してエラー返却。ArchStart後に戻った場合はKERNEL_INVALIDを返す</td></tr>
+        <tr><td><code>KernelStart</code></td><td>登録数とrunningを検査。割込みを禁止してアイドル作成、最初のスレッド選択、タイマ開始、running設定、ArchStart</td><td>タイマ開始失敗時はPSWを復元してエラー返却。ArchStart後に戻った場合はKERNEL_INVALIDを返す</td></tr>
         <tr><td><code>Kernel_Sleep</code></td><td>範囲と起動状態を検査し、割込み状態を確認してからsleep遷移</td><td>無効条件でKERNEL_INVALID。拒否時は取得したPSWを復元</td></tr>
         <tr><td><code>Kernel_ThreadEntry</code></td><td>ユーザー関数を呼び、return後に現TCBをFINISHEDにする</td><td>関数return後の再開点は無限ループ</td></tr>
       </tbody>

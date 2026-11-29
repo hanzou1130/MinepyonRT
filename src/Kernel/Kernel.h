@@ -17,7 +17,7 @@ typedef enum
 
 void Kernel_Init(void);
 Kernel_Result Kernel_Create(Kernel_Thread entry, uint8_t priority);
-Kernel_Result Kernel_Start(void);
+Kernel_Result KernelStart(void);
 Kernel_Result Kernel_Sleep(uint32_t ticks);
 
 #endif

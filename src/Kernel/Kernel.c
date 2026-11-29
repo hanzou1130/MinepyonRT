@@ -137,9 +137,9 @@ Kernel_Result Kernel_Create(Kernel_Thread entry, uint8_t priority)
 }
 
 /*-------------------------------------------------------------------------------------------------
-    Kernel_Select
+    KernelDispatcher
 -------------------------------------------------------------------------------------------------*/
-static uint8_t Kernel_Select(void)
+static uint8_t KernelDispatcher(void)
 {
     uint8_t best = threadCount;
     uint8_t offset;
@@ -162,9 +162,9 @@ static uint8_t Kernel_Select(void)
 }
 
 /*-------------------------------------------------------------------------------------------------
-    Kernel_Start
+    KernelStart
 -------------------------------------------------------------------------------------------------*/
-Kernel_Result Kernel_Start(void)
+Kernel_Result KernelStart(void)
 {
     uint32_t psw;
 
@@ -175,7 +175,7 @@ Kernel_Result Kernel_Start(void)
     psw = Kernel_ArchLock();
     Kernel_SetupThread(threadCount, Kernel_Idle, IDLE_PRIORITY);
     currentThread = threadCount;
-    currentThread = Kernel_Select();
+    currentThread = KernelDispatcher();
     if (OSTM0_Start(TIMER_COMPARE) != OSTM_RESULT_OK)
     {
         Kernel_ArchUnlock(psw);
@@ -215,9 +215,9 @@ Kernel_Result Kernel_Sleep(uint32_t ticks)
 }
 
 /*-------------------------------------------------------------------------------------------------
-    Kernel_Tick
+    KernelTick
 -------------------------------------------------------------------------------------------------*/
-uint32_t *Kernel_Tick(uint32_t *frame)
+uint32_t *KernelTick(uint32_t *frame)
 {
     uint8_t i;
 
@@ -232,6 +232,6 @@ uint32_t *Kernel_Tick(uint32_t *frame)
             threads[i].state = THREAD_READY;
         }
     }
-    currentThread = Kernel_Select();
+    currentThread = KernelDispatcher();
     return threads[currentThread].frame;
 }

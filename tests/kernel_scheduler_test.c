@@ -26,7 +26,7 @@ int main(void)
     assert(Kernel_Create(TestThread, 1U) == KERNEL_OK);
     testPsw = 0x1234U;
     timerResult = OSTM_RESULT_TIMEOUT;
-    assert(Kernel_Start() == KERNEL_TIMER_ERROR);
+    assert(KernelStart() == KERNEL_TIMER_ERROR);
     assert(timerCompare == 59999UL);
     assert(unlockedPsw == testPsw);
     assert(running == 0U);
@@ -41,11 +41,11 @@ int main(void)
     currentThread = 0U;
     threads[2].state = THREAD_SLEEPING;
     threads[2].wakeTick = 3U;
-    assert(Kernel_Tick(&frame) == threads[1].frame);
+    assert(KernelTick(&frame) == threads[1].frame);
     assert(currentThread == 1U);
-    assert(Kernel_Tick(&frame) == threads[0].frame);
+    assert(KernelTick(&frame) == threads[0].frame);
     assert(currentThread == 0U);
-    assert(Kernel_Tick(&frame) == threads[2].frame);
+    assert(KernelTick(&frame) == threads[2].frame);
     assert(currentThread == 2U);
 
     threads[0].state = THREAD_FINISHED;
@@ -53,11 +53,11 @@ int main(void)
     threads[2].state = THREAD_SLEEPING;
     tickCount = 0xFFFFFFFEUL;
     threads[2].wakeTick = 1U;
-    Kernel_Tick(&frame);
+    KernelTick(&frame);
     assert(currentThread == threadCount);
-    Kernel_Tick(&frame);
+    KernelTick(&frame);
     assert(currentThread == threadCount);
-    Kernel_Tick(&frame);
+    KernelTick(&frame);
     assert(currentThread == 2U);
     assert(interruptClears == 6U);
 

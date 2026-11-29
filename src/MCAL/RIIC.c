@@ -152,25 +152,30 @@ static RIIC_Result RIIC0_Stop ( void )
     return RIIC_RESULT_TIMEOUT;
 }
 
-void RIIC0_Initialize ( uint32_t clockHz )
+static void RIIC0_CalculateBitRate ( uint32_t clockHz, uint32_t *clockSelect, uint32_t *bitRate )
 {
     uint32_t cks;
     uint32_t br;
 
-    RIIC0_SetupPins();
-
-    RIIC_CR1 = ( uint8_t )( CR1_IICRST | CR1_SOWP );
-    RIIC_CR1 = ( uint8_t )( CR1_IICRST | CR1_ICE | CR1_SOWP );
-
     br = 0x1FUL;
-
     for ( cks = 0UL; cks < 8UL; cks++ )
     {
         uint32_t iicClock;
+        uint32_t cycles;
+        uint32_t halfPeriod;
+        uint32_t overhead;
 
         iicClock = RIIC_INTERNAL_CLOCK_HZ >> cks;
-        br = ( iicClock / ( clockHz * 2UL ) );
-        br = ( br > 0UL ) ? ( br - 1UL ) : 0UL;
+        cycles = iicClock / clockHz;
+        halfPeriod = cycles / 2UL;
+        if ( ( ( cycles & 1UL ) != 0UL ) || ( ( iicClock % clockHz ) != 0UL ) )
+        {
+            halfPeriod++;
+        }
+
+        /* SCLE and NFE are enabled; MR3 selects one noise-filter cycle. */
+        overhead = ( cks == 0UL ) ? 4UL : 3UL;
+        br = ( halfPeriod > overhead ) ? ( halfPeriod - overhead ) : 0UL;
 
         if ( br <= 0x1FUL )
         {
@@ -183,6 +188,22 @@ void RIIC0_Initialize ( uint32_t clockHz )
         cks = 7UL;
         br  = 0x1FUL;
     }
+
+    *clockSelect = cks;
+    *bitRate = br;
+}
+
+void RIIC0_Initialize ( uint32_t clockHz )
+{
+    uint32_t cks;
+    uint32_t br;
+
+    RIIC0_SetupPins();
+
+    RIIC_CR1 = ( uint8_t )( CR1_IICRST | CR1_SOWP );
+    RIIC_CR1 = ( uint8_t )( CR1_IICRST | CR1_ICE | CR1_SOWP );
+
+    RIIC0_CalculateBitRate( clockHz, &cks, &br );
 
     RIIC_MR1 = ( uint8_t )( ( MR1_DEFAULT & ~MR1_CKS_MASK ) | ( cks << 4U ) );
     RIIC_MR2 = MR2_DEFAULT;
