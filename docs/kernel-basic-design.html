@@ -33,7 +33,7 @@
   <header>
     <h1>MinepyonRT カーネル 基本設計書</h1>
     <p class="lead">カーネルの外部機能、運用条件、起動・実行シーケンスを定義する。</p>
-    <div class="meta"><strong>対象:</strong> <code>Kernel_Init</code>、<code>Kernel_Create</code>、<code>KernelStart</code>、<code>Kernel_Sleep</code><br>
+    <div class="meta"><strong>対象:</strong> <code>Kernel_Init</code>、<code>Kernel_Create</code>、<code>KernelStart</code>、<code>KernelSleep</code><br>
       <strong>設計ベース:</strong> 現行実装 <code>src/Kernel/Kernel.c</code> / <code>src/Kernel/Kernel.h</code></div>
     <nav aria-label="設計書"><a href="kernel-architecture.html">アーキテクチャ設計書</a><a href="kernel-detailed-design.html">詳細設計書</a></nav>
   </header>
@@ -100,9 +100,9 @@
       <thead><tr><th>API</th><th>用途</th><th>入力・呼出し条件</th><th>結果</th></tr></thead>
       <tbody>
         <tr><td><code>void Kernel_Init(void)</code></td><td>カーネル管理状態を初期化</td><td>スレッド登録前に呼ぶ</td><td>戻り値なし。登録数、現在スレッド、tick、runningを初期化</td></tr>
-        <tr><td><code>Kernel_Result Kernel_Create(Kernel_Thread entry, uint8_t priority)</code></td><td>スレッドを登録して初期フレームを作成</td><td><code>entry != NULL</code>、priority != 255、Start前</td><td>成功、無効引数／状態、登録数上限を返す</td></tr>
+        <tr><td><code>Kernel_Result Kernel_Create(Kernel_Thread entry, uint8 priority)</code></td><td>スレッドを登録して初期フレームを作成</td><td><code>entry != NULL</code>、priority != 255、Start前</td><td>成功、無効引数／状態、登録数上限を返す</td></tr>
         <tr><td><code>Kernel_Result KernelStart(void)</code></td><td>アイドルスレッドとtickタイマを設定して最初のスレッドへ移行</td><td>1本以上登録済み、未起動</td><td>タイマ異常または入力状態異常。正常なコンテキスト移行後は通常戻らない</td></tr>
-        <tr><td><code>Kernel_Result Kernel_Sleep(uint32_t ticks)</code></td><td>呼出しスレッドを指定tick数だけ待機</td><td>実行中スレッド、割込み有効、1～0x7fffffff ticks</td><td>起床後 <code>KERNEL_OK</code>。条件不適合時 <code>KERNEL_INVALID</code></td></tr>
+        <tr><td><code>Kernel_Result KernelSleep(uint32 ticks)</code></td><td>呼出しスレッドを指定tick数だけ待機</td><td>実行中スレッド、割込み有効、1～0x7fffffff ticks</td><td>起床後 <code>KERNEL_OK</code>。条件不適合時 <code>KERNEL_INVALID</code></td></tr>
       </tbody>
     </table>
     <table>
@@ -153,7 +153,7 @@ KernelStart();</code></pre>
     <p>Sleepは呼出しスレッドをSLEEPINGにしてから割込み状態を復元し、状態がREADYに戻るまで待つ。tick処理がwake tick到達を検出してREADYへ戻す。tick単位の待機であり、壁時計精度はタイマ設定に依存する。</p>
     <h3>タイマ・割込み</h3>
     <p>カーネルはOSTM MCALを通じてOSTM0を使用し、ベクタテーブル上の割込みチャネル84からカーネルtickエントリへ入る設計。カーネルが指定する比較値は59999。1 ms周期という前提はCPU／タイマクロックが想定どおりの場合に限り、実機測定で確認する。</p>
-    <p class="note"><strong>使用制約:</strong> <code>Kernel_Sleep</code>は割込みハンドラや割込み禁止区間から呼ばない。現行APIにはスレッド終了後の再利用・join・yieldやスタック使用量の監視はない。</p>
+    <p class="note"><strong>使用制約:</strong> <code>KernelSleep</code>は割込みハンドラや割込み禁止区間から呼ばない。現行APIにはスレッド終了後の再利用・join・yieldやスタック使用量の監視はない。</p>
   </section>
 
   <section>

@@ -21,11 +21,11 @@
 /*-------------------------------------------------------------------------------------------------
     object
 -------------------------------------------------------------------------------------------------*/
-static volatile uint32_t counterA;
-static volatile uint32_t counterB;
+static volatile uint32 counterA;
+static volatile uint32 counterB;
 
 /*-------------------------------------------------------------------------------------------------
-    TestThread
+    ThreadA
 -------------------------------------------------------------------------------------------------*/
 static void ThreadA( void )
 {
@@ -35,6 +35,9 @@ static void ThreadA( void )
     }
 }
 
+/*-------------------------------------------------------------------------------------------------
+    ThreadB
+-------------------------------------------------------------------------------------------------*/
 static void ThreadB( void )
 {
     for ( ; ; )
@@ -46,26 +49,16 @@ static void ThreadB( void )
 /*-------------------------------------------------------------------------------------------------
     FormatCounter
 -------------------------------------------------------------------------------------------------*/
-static void FormatCounter( char *line , char thread , uint32_t value )
+static void FormatCounter( char * line, uint32 value )
 {
-    static const char digits[] = "0123456789ABCDEF";
-    uint8_t i;
+    static const char digits[ ] = "0123456789ABCDEF";
+    uint8 i;
 
-    line[0] = 'T';
-    line[1] = 'H';
-    line[2] = 'R';
-    line[3] = 'E';
-    line[4] = 'A';
-    line[5] = 'D';
-    line[6] = ' ';
-    line[7] = thread;
-    line[8] = ':';
-    line[9] = ' ';
-    for (  i = 0U ; i < 8U ; i++ )
+    for ( i = 0U; i < 8U; i ++ )
     {
-        line[10U + i] = digits[ (value >> (28U - 4U * i)) & 0xFU ];
+        line[ i ] = digits[ ( value >> ( 28U - 4U * i ) ) & 0xFU ];
     }
-    line[18] = '\0';
+    line[ 8 ] = '\0';
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -73,21 +66,19 @@ static void FormatCounter( char *line , char thread , uint32_t value )
 -------------------------------------------------------------------------------------------------*/
 static void DisplayThread( void )
 {
-    char line[ 19 ];
+    char line[ 9 ];
+
+    LCD_WriteString ( 1U, "THREAD A: " );
+    LCD_WriteString ( 2U, "THREAD B: " );
 
     for ( ; ; )
     {
-        FormatCounter(line, 'A', counterA);
-        if (LCD_WriteString(1U, line) != RIIC_RESULT_OK)
-        {
-            return;
-        }
-        FormatCounter(line, 'B', counterB);
-        if (LCD_WriteString(2U, line) != RIIC_RESULT_OK)
-        {
-            return;
-        }
-        if (Kernel_Sleep(200U) != KERNEL_OK)
+        FormatCounter       ( line  , counterA   );
+        LCD_WriteStringAt   ( 1U    , 10U , line );
+        FormatCounter       ( line  , counterB   );
+        LCD_WriteStringAt   ( 2U    , 10U , line );
+
+        if ( KernelSleep( 200U ) != KERNEL_OK )
         {
             return;
         }
@@ -99,55 +90,49 @@ static void DisplayThread( void )
 -------------------------------------------------------------------------------------------------*/
 void    main( void )
 {
-    static const uint8_t candidates[2] = { 0x27U, 0x3FU };
-    static const uint8_t probe = 0x08U;
-    uint8_t i;
-    uint8_t address = 0U;
+    static const uint8 candidates[ 2 ] = { 0x27U, 0x3FU };
+    static const uint8 probe = 0x08U;
+    uint8 i;
+    uint8 address = 0U;
     RIIC_Result result;
 
-    RIIC0_Initialize(I2C_CLOCK_HZ);
+    RIIC0_Initialize( I2C_CLOCK_HZ );
 
-    for (i = 0U; i < 2U; i++)
+    for ( i = 0U; i < 2U; i++ )
     {
-        result = RIIC0_Write(candidates[i], &probe, 1U);
-        if (result == RIIC_RESULT_OK)
+        result = RIIC0_Write( candidates[ i ], &probe, 1U );
+        if ( result == RIIC_RESULT_OK )
         {
-            address = candidates[i];
+            address = candidates[ i ];
             break;
         }
-        if (result != RIIC_RESULT_NACK)
+        if ( result != RIIC_RESULT_NACK )
         {
             break;
         }
     }
 
-    if (address == 0U)
+    if ( address == 0U )
     {
-        for (;;)
-        {
-        }
+        KernelFail( );
     }
 
-    if ((LCD_Initialize(address) != RIIC_RESULT_OK) ||
-        (LCD_WriteString(0U, "MinepyonRT" ) != RIIC_RESULT_OK) )
+    if ( LCD_Initialize( address ) != RIIC_RESULT_OK )
     {
-        for (;;)
-        {
-        }
+      KernelFail( );
+    }
+    LCD_WriteString( 0U, "MinepyonRT" );
+
+    Kernel_Init( );
+    if ( ( Kernel_Create( DisplayThread , 0U ) != KERNEL_OK ) ||
+         ( Kernel_Create( ThreadA       , 1U ) != KERNEL_OK ) ||
+         ( Kernel_Create( ThreadB       , 1U ) != KERNEL_OK ) ||
+         ( KernelStart  ( ) != KERNEL_OK ) )
+    {
+      KernelFail( );
     }
 
-    Kernel_Init();
-    if ( ( Kernel_Create( DisplayThread , 0U ) != KERNEL_OK) ||
-         ( Kernel_Create( ThreadA       , 1U ) != KERNEL_OK) ||
-         ( Kernel_Create( ThreadB       , 1U ) != KERNEL_OK) ||
-         ( KernelStart ( ) != KERNEL_OK))
-    {
-        for (;;)
-        {
-        }
-    }
-
-    for (;;)
+    for ( ; ; )
     {
     }
 }

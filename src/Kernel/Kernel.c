@@ -3,74 +3,98 @@
     FILE    :   Kernel.c
     CPU     :   RH850F1KMS-1
     RTOS    :   MinepyonRT
-    Overview:   
+    Overview: 
 -------------------------------------------------------------------------------------------------*/
 
 /*-------------------------------------------------------------------------------------------------
     include
 -------------------------------------------------------------------------------------------------*/
-#include "Kernel.h"
-#include "OSTM.h"
-#include <stddef.h>
+#include    <stddef.h>
+#include    "Kernel.h"
+#include    "OSTM.h"
 
 /*-------------------------------------------------------------------------------------------------
     define
 -------------------------------------------------------------------------------------------------*/
-#define STACK_WORDS 512U
-#define FRAME_WORDS 36U
-#define IDLE_PRIORITY 255U
+#define STACK_WORDS     512U
+#define FRAME_WORDS     36U
+#define IDLE_PRIORITY   255U
 #define MAX_SLEEP_TICKS 0x7FFFFFFFUL
 
-#define TIMER_COMPARE 59999UL
+#define TIMER_COMPARE   59999UL
+
+#if KERNEL_MAX_THREADS != 4U
+#error "The static thread storage requires KERNEL_MAX_THREADS to be 4"
+#endif
 
 /*-------------------------------------------------------------------------------------------------
     ThreadState
 -------------------------------------------------------------------------------------------------*/
 typedef enum
 {
-    THREAD_READY,
-    THREAD_SLEEPING,
+    THREAD_READY    ,
+    THREAD_SLEEPING ,
     THREAD_FINISHED
 } ThreadState;
 
+/*-------------------------------------------------------------------------------------------------
+    ThreadControl
+-------------------------------------------------------------------------------------------------*/
+typedef struct ThreadControl
+{
+    uint32 * frame;
+    uint32   wakeTick;
+    uint8    priority;
+    volatile ThreadState state;
+    struct ThreadControl * next;
+} ThreadControl;
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadQueue
+-------------------------------------------------------------------------------------------------*/
 typedef struct
 {
-    uint32_t *frame;
-    uint32_t wakeTick;
-    uint8_t priority;
-    volatile ThreadState state;
-} ThreadControl;
+    ThreadControl * head;
+    ThreadControl * tail;
+} ThreadQueue;
 
 /*-------------------------------------------------------------------------------------------------
     Object
 -------------------------------------------------------------------------------------------------*/
-static ThreadControl threads[KERNEL_MAX_THREADS + 1U];
-static uint64_t stacks[KERNEL_MAX_THREADS + 1U][STACK_WORDS / 2U];
-static uint8_t threadCount;
-static volatile uint8_t currentThread;
-static volatile uint8_t running;
-static uint32_t tickCount;
+static ThreadControl    thread0;
+static ThreadControl    thread1;
+static ThreadControl    thread2;
+static ThreadControl    thread3;
+static ThreadControl    idleThread;
+static ThreadControl *  freeThreads;
+static ThreadQueue      threadQueue;
+static uint64           stacks  [ KERNEL_MAX_THREADS + 1U ][ STACK_WORDS / 2U ];
+static uint8            threadCount;
+static ThreadControl * volatile currentThread;
+static volatile uint8   running;
+static uint32           tickCount;
 
 /*-------------------------------------------------------------------------------------------------
     extern
 -------------------------------------------------------------------------------------------------*/
-extern void     Kernel_ArchInitFrame( uint32_t *frame );
-extern void     Kernel_ArchStart    ( uint32_t *frame );
-extern uint32_t Kernel_ArchLock     ( void );
-extern void     Kernel_ArchUnlock   ( uint32_t psw );
+extern void     Kernel_ArchInitFrame( uint32 * frame );
+extern void     Kernel_ArchStart    ( uint32 * frame );
+extern uint32   Kernel_ArchLock     ( void );
+extern void     Kernel_ArchUnlock   ( uint32 psw );
 
 /*-------------------------------------------------------------------------------------------------
     Kernel_ThreadEntry
 -------------------------------------------------------------------------------------------------*/
 static void Kernel_ThreadEntry( Kernel_Thread entry )
 {
-    uint32_t psw;
+    uint32 psw;
 
-    entry();
-    psw = Kernel_ArchLock();
-    threads[currentThread].state = THREAD_FINISHED;
-    Kernel_ArchUnlock(psw);
-    for (;;)
+    entry( );
+    psw = Kernel_ArchLock( );
+    currentThread->state = THREAD_FINISHED;
+    Kernel_ArchUnlock( psw );
+
+    while ( 1 )
     {
     }
 }
@@ -78,9 +102,9 @@ static void Kernel_ThreadEntry( Kernel_Thread entry )
 /*-------------------------------------------------------------------------------------------------
     Kernel_Idle
 -------------------------------------------------------------------------------------------------*/
-static void Kernel_Idle(void)
+static void Kernel_Idle( void )
 {
-    for (;;)
+    while ( 1 )
     {
     }
 }
@@ -88,127 +112,167 @@ static void Kernel_Idle(void)
 /*-------------------------------------------------------------------------------------------------
     Kernel_SetupThread
 -------------------------------------------------------------------------------------------------*/
-static void Kernel_SetupThread(uint8_t index, Kernel_Thread entry, uint8_t priority)
+static void Kernel_SetupThread( ThreadControl * thread, uint8 index, Kernel_Thread entry, uint8 priority )
 {
-    uint32_t *frame;
-    uint32_t i;
+    uint32 *frame;
+    uint32  i;
 
-    frame = (uint32_t *)((uintptr_t)&stacks[index][STACK_WORDS / 2U] &
-                         ~(uintptr_t)7U) - FRAME_WORDS;
-    for (i = 0U; i < FRAME_WORDS; i++)
+    frame = ( uint32 * )( ( uintptr ) & stacks[ index ][ STACK_WORDS / 2U ] &
+                         ~ ( uintptr )7U ) - FRAME_WORDS;
+    for ( i = 0 ; i < FRAME_WORDS ; i++ )
     {
-        frame[i] = 0U;
+        frame[ i ] = 0U;
     }
-    frame[4] = (uint32_t)(uintptr_t)entry;
-    frame[30] = (uint32_t)(uintptr_t)Kernel_ThreadEntry;
-    Kernel_ArchInitFrame(frame);
-    threads[index].frame = frame;
-    threads[index].priority = priority;
-    threads[index].state = THREAD_READY;
+    frame[  4 ] = ( uint32 )( uintptr )entry;
+    frame[ 30 ] = ( uint32 )( uintptr )Kernel_ThreadEntry;
+    Kernel_ArchInitFrame( frame );
+    thread->frame      = frame;
+    thread->priority   = priority;
+    thread->state      = THREAD_READY;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Kernel_EnqueueThread
+-------------------------------------------------------------------------------------------------*/
+static void Kernel_EnqueueThread( ThreadControl * thread )
+{
+    if ( threadQueue.head == NULL )
+    {
+        threadQueue.head = thread;
+        thread->next = thread;
+    }
+    else
+    {
+        thread->next = threadQueue.head;
+        threadQueue.tail->next = thread;
+    }
+    threadQueue.tail = thread;
 }
 
 /*-------------------------------------------------------------------------------------------------
     Kernel_Init
 -------------------------------------------------------------------------------------------------*/
-void Kernel_Init(void)
+void Kernel_Init( void )
 {
-    threadCount = 0U;
-    currentThread = 0U;
-    tickCount = 0U;
-    running = 0U;
+    threadCount     = 0U;
+    currentThread   = NULL;
+    tickCount       = 0U;
+    running         = 0U;
+    threadQueue.head = NULL;
+    threadQueue.tail = NULL;
+    thread0.next = &thread1;
+    thread1.next = &thread2;
+    thread2.next = &thread3;
+    thread3.next = NULL;
+    freeThreads = &thread0;
 }
 
 /*-------------------------------------------------------------------------------------------------
     Kernel_Create
 -------------------------------------------------------------------------------------------------*/
-Kernel_Result Kernel_Create(Kernel_Thread entry, uint8_t priority)
+Kernel_Result Kernel_Create( Kernel_Thread entry, uint8 priority )
 {
-    if ((entry == NULL) || (priority == IDLE_PRIORITY) || (running != 0U))
+    ThreadControl * thread;
+
+    if ( ( entry == NULL ) || ( priority == IDLE_PRIORITY ) || ( running != 0U ) )
     {
         return KERNEL_INVALID;
     }
-    if (threadCount >= KERNEL_MAX_THREADS)
+    if ( threadCount >= KERNEL_MAX_THREADS )
     {
         return KERNEL_FULL;
     }
-    Kernel_SetupThread(threadCount, entry, priority);
+    thread = freeThreads;
+    freeThreads = thread->next;
+    Kernel_SetupThread( thread, threadCount, entry, priority );
+    Kernel_EnqueueThread( thread );
     threadCount++;
+
     return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     KernelDispatcher
 -------------------------------------------------------------------------------------------------*/
-static uint8_t KernelDispatcher(void)
+static ThreadControl * KernelDispatcher( void )
 {
-    uint8_t best = threadCount;
-    uint8_t offset;
-    uint8_t index = currentThread;
+    ThreadControl * best = &idleThread;
+    ThreadControl * thread = threadQueue.head;
 
-    for (offset = 0U; offset <= threadCount; offset++)
+    do
     {
-        index++;
-        if (index > threadCount)
+        if ( ( thread->state == THREAD_READY )
+        &&   ( thread->priority < best->priority ) )
         {
-            index = 0U;
+            best = thread;
         }
-        if ((threads[index].state == THREAD_READY) &&
-            (threads[index].priority < threads[best].priority))
-        {
-            best = index;
-        }
-    }
+        thread = thread->next;
+    } while ( thread != threadQueue.head );
+
+    threadQueue.tail = best;
+    threadQueue.head = best->next;
+
     return best;
 }
 
 /*-------------------------------------------------------------------------------------------------
     KernelStart
 -------------------------------------------------------------------------------------------------*/
-Kernel_Result KernelStart(void)
+Kernel_Result KernelStart( void )
 {
-    uint32_t psw;
+    uint32 psw;
+    ThreadControl * previousHead;
+    ThreadControl * previousTail;
 
-    if ((threadCount == 0U) || (running != 0U))
+    if ( ( threadCount == 0U ) || ( running != 0U ) )
     {
         return KERNEL_INVALID;
     }
-    psw = Kernel_ArchLock();
-    Kernel_SetupThread(threadCount, Kernel_Idle, IDLE_PRIORITY);
-    currentThread = threadCount;
-    currentThread = KernelDispatcher();
-    if (OSTM0_Start(TIMER_COMPARE) != OSTM_RESULT_OK)
+    psw = Kernel_ArchLock( );
+    previousHead = threadQueue.head;
+    previousTail = threadQueue.tail;
+    Kernel_SetupThread( &idleThread, threadCount, Kernel_Idle, IDLE_PRIORITY );
+    Kernel_EnqueueThread( &idleThread );
+    currentThread = KernelDispatcher( );
+    if ( OSTM0_Start( TIMER_COMPARE ) != OSTM_RESULT_OK )
     {
-        Kernel_ArchUnlock(psw);
+        previousTail->next = previousHead;
+        threadQueue.head = previousHead;
+        threadQueue.tail = previousTail;
+        currentThread = NULL;
+        Kernel_ArchUnlock( psw );
         return KERNEL_TIMER_ERROR;
     }
     running = 1U;
-    Kernel_ArchStart(threads[currentThread].frame);
+    Kernel_ArchStart( currentThread->frame );
     return KERNEL_INVALID;
 }
 
 /*-------------------------------------------------------------------------------------------------
-    Kernel_Sleep
+    KernelSleep
 -------------------------------------------------------------------------------------------------*/
-Kernel_Result Kernel_Sleep(uint32_t ticks)
+Kernel_Result KernelSleep( uint32 ticks )
 {
-    uint32_t psw;
-    uint8_t thread;
+    uint32  psw;
+    ThreadControl * thread;
 
-    if ((ticks == 0U) || (ticks > MAX_SLEEP_TICKS) || (running == 0U))
+    if ( ( ticks == 0U ) || ( ticks > MAX_SLEEP_TICKS ) || ( running == 0U ) )
     {
         return KERNEL_INVALID;
     }
-    psw = Kernel_ArchLock();
-    if ((psw & 0x20U) != 0U)
+
+    psw = Kernel_ArchLock( );
+    if ( ( psw & 0x20U ) != 0U )
     {
-        Kernel_ArchUnlock(psw);
+        Kernel_ArchUnlock( psw );
         return KERNEL_INVALID;
     }
+
     thread = currentThread;
-    threads[thread].wakeTick = tickCount + ticks;
-    threads[thread].state = THREAD_SLEEPING;
-    Kernel_ArchUnlock(psw);
-    while (threads[thread].state == THREAD_SLEEPING)
+    thread->wakeTick = tickCount + ticks;
+    thread->state = THREAD_SLEEPING;
+    Kernel_ArchUnlock( psw );
+    while ( thread->state == THREAD_SLEEPING )
     {
     }
     return KERNEL_OK;
@@ -217,21 +281,32 @@ Kernel_Result Kernel_Sleep(uint32_t ticks)
 /*-------------------------------------------------------------------------------------------------
     KernelTick
 -------------------------------------------------------------------------------------------------*/
-uint32_t *KernelTick(uint32_t *frame)
+uint32 * KernelTick( uint32 * frame )
 {
-    uint8_t i;
+    ThreadControl * thread;
 
-    OSTM0_ClearInterrupt();
-    threads[currentThread].frame = frame;
+    OSTM0_ClearInterrupt( );
+    currentThread->frame = frame;
     tickCount++;
-    for (i = 0U; i < threadCount; i++)
+    thread = threadQueue.head;
+    do
     {
-        if ((threads[i].state == THREAD_SLEEPING) &&
-            ((int32_t)(tickCount - threads[i].wakeTick) >= 0))
+        if ( ( thread->state == THREAD_SLEEPING ) &&
+            ( ( int32 )( tickCount - thread->wakeTick ) >= 0 ) )
         {
-            threads[i].state = THREAD_READY;
+            thread->state = THREAD_READY;
         }
-    }
-    currentThread = KernelDispatcher();
-    return threads[currentThread].frame;
+        thread = thread->next;
+    } while ( thread != threadQueue.head );
+    currentThread = KernelDispatcher( );
+
+    return currentThread->frame;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    KernelFail
+-------------------------------------------------------------------------------------------------*/
+void    KernelFail( void )
+{
+    while ( 1 ) ;
 }

@@ -119,8 +119,8 @@
     <table>
       <thead><tr><th>資源</th><th>構成</th><th>根拠・制約</th></tr></thead>
       <tbody>
-        <tr><td>TCB</td><td>最大4ユーザースレッド + 1アイドルスレッド</td><td>各TCBはフレームポインタ、wake tick、優先度、状態を保持</td></tr>
-        <tr><td>スタック</td><td>5本 × 2 KiB</td><td><code>uint64_t stacks[5][256]</code>。ガード領域・実行時検査なし</td></tr>
+        <tr><td>TCB</td><td>最大4ユーザースレッド + 1アイドルスレッド</td><td>個別の静的TCBを循環キューで管理し、フレームポインタ、wake tick、優先度、状態を保持</td></tr>
+        <tr><td>スタック</td><td>5本 × 2 KiB</td><td><code>uint64 stacks[5][256]</code>。ガード領域・実行時検査なし</td></tr>
         <tr><td>初期コンテキスト</td><td>36ワード確保、144 bytes</td><td>アセンブリが保存するレジスタ・制御レジスタ群に対応</td></tr>
         <tr><td>タイマ</td><td>OSTM0比較値 59999</td><td>1 ms周期はクロック条件に依存し、実機での確認が必要</td></tr>
       </tbody>
