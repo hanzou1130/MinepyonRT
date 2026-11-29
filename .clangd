@@ -1,0 +1,31 @@
+CompileFlags:
+  Add:
+    - -IC:/MinepyonRT/src
+    - -IC:/MinepyonRT/src/MCAL
+    - -IC:/MinepyonRT/src/IOD
+    - -Wno-main-return-type
+Diagnostics:
+  Suppress:
+    - main_returns_nonint
+---
+If:
+  PathMatch: src/.*
+CompileFlags:
+  Remove:
+    - -Xcpu=*
+    - -gdb_compatible
+    - -Xcharacter_set=*
+    - -Xmsg_lang=*
+    - -Osize
+    - -lang=c99
+  Add:
+    - -xc
+    - -std=c99
+    - --target=i386-unknown-none-elf
+    - -nostdinc
+    - "-IC:/Program Files (x86)/Renesas Electronics/CS+/CC/CC-RH/V2.07.00/inc"
+---
+If:
+  PathMatch: tests/.*
+CompileFlags:
+  CompilationDatabase: None

@@ -1,0 +1,23 @@
+{
+    "$schema": "vscode://schemas/launch",
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "renesas-hardware",
+            "request": "launch",
+            "name": "Renesas GDB Hardware Debugging",
+            "program": "${workspaceFolder}/build/MinepyonRT.abs",
+            "target": {
+                "deviceFamily": "RH850",
+                "device": "R7F701684",
+                "debuggerType": "E2", // Select debuggerType: E1, E2
+                "serverParameters": {
+                    "-umFreq=": "16.00",
+                    "-usupplyVoltage=": 5,
+                    "-setOptJtagLpd=": 1,
+                    "-setOptJtagJtag=": 0
+                }
+            }
+        }
+    ]
+}

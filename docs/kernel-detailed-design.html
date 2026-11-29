@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MinepyonRT Kernel Detailed Design</title>
+  <style>
+    :root { color-scheme:light; --ink:#172033; --muted:#526078; --line:#d8dfeb; --panel:#f3f6fb; --accent:#185abd; --warn:#fff5d8; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:#fff; font:16px/1.7 "Segoe UI","Yu Gothic UI",Meiryo,sans-serif; }
+    main { max-width:1100px; margin:0 auto; padding:36px 24px 64px; }
+    h1,h2,h3 { line-height:1.3; } h1 { margin:0 0 8px; font-size:2rem; }
+    h2 { margin-top:38px; padding-bottom:8px; border-bottom:2px solid var(--line); }
+    h3 { margin-top:24px; }
+    .lead,.muted { color:var(--muted); }
+    .meta,.note { padding:14px 18px; border:1px solid var(--line); border-radius:10px; background:var(--panel); }
+    .note { background:var(--warn); }
+    nav { display:flex; flex-wrap:wrap; gap:12px; margin:20px 0 28px; } nav a { color:var(--accent); }
+    table { width:100%; border-collapse:collapse; margin:16px 0 24px; }
+    th,td { border:1px solid var(--line); padding:9px 11px; text-align:left; vertical-align:top; }
+    th { background:var(--panel); }
+    code,pre { font-family:Consolas,"Cascadia Code",monospace; }
+    pre { padding:16px; overflow:auto; border:1px solid var(--line); border-radius:10px; background:#fbfcfe; }
+    .small { font-size:.92rem; }
+    @media (max-width:640px) { main { padding:24px 14px 48px; } th,td { padding:7px; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>MinepyonRT カーネル 詳細設計書</h1>
+    <p class="lead">TCB、状態遷移、選択アルゴリズム、tick、初期コンテキスト、割込み処理を記述する。</p>
+    <div class="meta"><strong>主要実装:</strong> <code>src/Kernel/Kernel.c</code> / <code>src/Kernel/Context.asm</code> / <code>src/MCAL/OSTM.c</code><br>
+      <strong>割込みベクタ:</strong> <code>src/MCAL/boot.asm</code>（EIチャネル84）</div>
+    <nav aria-label="設計書"><a href="kernel-architecture.html">アーキテクチャ設計書</a><a href="kernel-basic-design.html">基本設計書</a></nav>
+  </header>
+
+  <section>
+    <h2>1. 管理データ</h2>
+    <table>
+      <thead><tr><th>項目</th><th>型・容量</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td><code>threads</code></td><td><code>ThreadControl[5]</code></td><td>4ユーザー + 1アイドルの制御ブロック</td></tr>
+        <tr><td><code>ThreadControl.frame</code></td><td><code>uint32_t *</code></td><td>保存済みCPUコンテキストの先頭</td></tr>
+        <tr><td><code>ThreadControl.wakeTick</code></td><td><code>uint32_t</code></td><td>Sleep解除対象tick。READY/FINISHED時は参照しない</td></tr>
+        <tr><td><code>ThreadControl.priority</code></td><td><code>uint8_t</code></td><td>数値が小さいほど高優先度。アイドルは255</td></tr>
+        <tr><td><code>ThreadControl.state</code></td><td><code>volatile ThreadState</code></td><td>READY / SLEEPING / FINISHED</td></tr>
+        <tr><td><code>stacks</code></td><td><code>uint64_t[5][256]</code></td><td>各スレッド2 KiBのスタック領域</td></tr>
+        <tr><td><code>threadCount</code></td><td><code>uint8_t</code></td><td>登録されたユーザースレッド数。アイドルを含まない</td></tr>
+        <tr><td><code>currentThread</code></td><td><code>volatile uint8_t</code></td><td>現在実行中またはtick処理対象のTCB index</td></tr>
+        <tr><td><code>running</code></td><td><code>volatile uint8_t</code></td><td>Kernel_Start後のSleep/Create判定</td></tr>
+        <tr><td><code>tickCount</code></td><td><code>uint32_t</code></td><td>tickごとにインクリメント。桁あふれを許容</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>2. 状態と遷移</h2>
+    <table>
+      <thead><tr><th>現在状態</th><th>イベント</th><th>次状態</th><th>処理</th></tr></thead>
+      <tbody>
+        <tr><td>未登録</td><td>Kernel_Create成功</td><td>READY</td><td>初期スタックフレームを作成し、優先度設定</td></tr>
+        <tr><td>READY</td><td>Kernel_Selectで選択</td><td>READY</td><td>実行開始／tick復帰先となる</td></tr>
+        <tr><td>READY（実行中）</td><td>Kernel_Sleep(ticks)</td><td>SLEEPING</td><td><code>wakeTick = tickCount + ticks</code></td></tr>
+        <tr><td>SLEEPING</td><td>tickで起床条件成立</td><td>READY</td><td><code>(int32_t)(tickCount - wakeTick) &gt;= 0</code></td></tr>
+        <tr><td>READY（実行中）</td><td>スレッド関数がreturn</td><td>FINISHED</td><td>割込み禁止区間で状態を更新後、戻らないループへ</td></tr>
+        <tr><td>FINISHED</td><td>tick</td><td>FINISHED</td><td>選択候補から除外。TCB／スタックの再利用なし</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>3. スレッド選択アルゴリズム</h2>
+    <p><code>Kernel_Select</code>はアイドルindex（<code>threadCount</code>）を初期候補とし、現在indexの次からユーザー数+1件を巡回する。READYかつ現候補より優先度値が小さい場合だけ候補を置換する。</p>
+    <pre><code>best = idleIndex
+index = currentThread
+for 1..threadCount+1:
+    index = (index + 1) modulo (threadCount + 1)
+    if state[index] == READY and priority[index] &lt; priority[best]:
+        best = index
+return best</code></pre>
+    <ul>
+      <li>優先度比較が厳密な小なりのため、同一優先度では走査順の最初のREADYスレッドが選ばれる。</li>
+      <li>走査起点が現在スレッドの次であるため、同一優先度のスレッドはtickごとに巡回する。</li>
+      <li>アイドルはユーザーより低い優先度値（255）で初期候補となり、READYユーザーがあれば置き換えられる。</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>4. tick・タイマ処理</h2>
+    <h3>タイマ開始</h3>
+    <p>カーネルは比較値 <code>59999</code> を指定して <code>OSTM0_Start</code> を呼ぶ。OSTM MCALは以下のレジスタ操作を行い、失敗時の <code>OSTM_RESULT_TIMEOUT</code> はカーネル側で <code>KERNEL_TIMER_ERROR</code> に変換する。</p>
+    <ol>
+      <li>OSTM停止要求を出し、TEが停止を示すまで上限 <code>100000</code> 回待つ。</li>
+      <li>制御レジスタを設定し、比較値 <code>59999</code> を設定する。</li>
+      <li>OSTM0の割込み制御レジスタを設定し、タイマを開始する。</li>
+      <li>TEが開始を示すまで同じ上限で待つ。開始待ち失敗時は割込み側を無効化し、<code>KERNEL_TIMER_ERROR</code> を返す。</li>
+    </ol>
+    <table>
+      <thead><tr><th>レジスタ</th><th>アドレス</th><th>コード上の用途</th></tr></thead>
+      <tbody>
+        <tr><td>OSTM_CMP</td><td><code>0xFFD70000</code></td><td>比較値</td></tr>
+        <tr><td>OSTM_TE</td><td><code>0xFFD70010</code></td><td>タイマ動作状態確認</td></tr>
+        <tr><td>OSTM_TS</td><td><code>0xFFD70014</code></td><td>タイマ開始要求</td></tr>
+        <tr><td>OSTM_TT</td><td><code>0xFFD70018</code></td><td>タイマ停止要求</td></tr>
+        <tr><td>OSTM_CTL</td><td><code>0xFFD70020</code></td><td>制御設定</td></tr>
+        <tr><td>OSTM_EIC</td><td><code>0xFFFFB0A8</code></td><td>割込み制御。初期化・tick処理で更新</td></tr>
+      </tbody>
+    </table>
+    <h3>tick入口 <code>Kernel_Tick(frame)</code></h3>
+    <ol>
+      <li><code>OSTM0_ClearInterrupt</code> を呼び、OSTM割込み状態をクリアする。</li>
+      <li>割込みで中断された現在スレッドのフレームポインタをTCBに保存する。</li>
+      <li><code>tickCount</code>を1加算する。</li>
+      <li>ユーザースレッドのSLEEPING状態を走査し、符号付き差分で期限到達を判定してREADYにする。</li>
+      <li><code>Kernel_Select</code>で次スレッドを決め、そのフレームポインタを返す。</li>
+    </ol>
+    <p class="note">符号付き差分によるdeadline判定を使うため、Sleep引数は最大 <code>0x7fffffff</code> に制限される。1 msというtick周期は比較値だけでは保証されず、実際のタイマ入力クロックで確認する。</p>
+  </section>
+
+  <section>
+    <h2>5. Sleepとクリティカルセクション</h2>
+    <ol>
+      <li>0、上限超過、未起動状態を <code>KERNEL_INVALID</code> とする。</li>
+      <li><code>Kernel_ArchLock</code>でPSWを取得し、割込みを禁止する。</li>
+      <li>保存したPSWのbit <code>0x20</code>がセットされていた場合、呼出し前から割込み禁止と判断して拒否し、PSWを復元する。</li>
+      <li>現在TCBの起床tickとSLEEPING状態を更新する。</li>
+      <li>PSWを復元し、TCBがtick処理でSLEEPING以外になるまで待つ。</li>
+    </ol>
+    <p>状態変更と割込みの競合を避けるため、起床時刻の設定とSLEEPING遷移は割込み禁止区間内で行う。待機は実装上busy-waitであり、CPU低電力待機は行わない。</p>
+  </section>
+
+  <section>
+    <h2>6. RH850コンテキストフレーム</h2>
+    <p>アセンブリは144 bytes（36ワード）を確保する。割込み入口では汎用レジスタ群と制御レジスタ群を保存し、C関数 <code>Kernel_Tick</code> の返すフレームへ切り替えてから <code>eiret</code> する。</p>
+    <table>
+      <thead><tr><th>byte offset</th><th>保存内容</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td>0, 4</td><td>r1, r2</td><td>汎用レジスタ</td></tr>
+        <tr><td>8～116 (4 byte刻み)</td><td>r4～r31（連続スロット）</td><td>汎用レジスタ。r3は保存対象外</td></tr>
+        <tr><td>120</td><td>EIPC</td><td>例外復帰先</td></tr>
+        <tr><td>124</td><td>EIPSW</td><td>例外復帰PSW</td></tr>
+        <tr><td>128</td><td>CTPC</td><td>制御レジスタ保存</td></tr>
+        <tr><td>132</td><td>CTPSW</td><td>制御レジスタ保存</td></tr>
+        <tr><td>136</td><td>CTBP</td><td>制御レジスタ保存</td></tr>
+        <tr><td>140</td><td>予約スロット</td><td>36ワード確保のうち明示保存されない末尾領域</td></tr>
+      </tbody>
+    </table>
+    <p>初期フレームはスタック上端を8-byte境界に揃えた後に作成する。スレッド開始用としてr6スロットにentry関数、EIPCスロットに<code>Kernel_ThreadEntry</code>を設定し、PSW・GP・EP・CTBPを初期化する。<code>Kernel_ThreadEntry</code>はr6のentryを呼び出す。</p>
+    <p class="note"><strong>対象制約:</strong> 浮動小数点レジスタの保存・復元はこのフレームに含まれない。FPUを利用するスレッドの切替はサポートしない。割込みのネストやスタック破壊の検出も未実装。</p>
+  </section>
+
+  <section>
+    <h2>7. API判定とエラー経路</h2>
+    <table>
+      <thead><tr><th>関数</th><th>判定順・処理</th><th>エラー時の状態</th></tr></thead>
+      <tbody>
+        <tr><td><code>Kernel_Init</code></td><td>登録数、現在index、tick、runningを0にする</td><td>TCB/スタック全体の消去はしない。初期化時に使用する</td></tr>
+        <tr><td><code>Kernel_Create</code></td><td>entry/priority/runningを検査後、容量を検査。スタック初期化、TCB設定、登録数を加算</td><td>拒否時に登録数を増やさない</td></tr>
+        <tr><td><code>Kernel_Start</code></td><td>登録数とrunningを検査。割込みを禁止してアイドル作成、最初のスレッド選択、タイマ開始、running設定、ArchStart</td><td>タイマ開始失敗時はPSWを復元してエラー返却。ArchStart後に戻った場合はKERNEL_INVALIDを返す</td></tr>
+        <tr><td><code>Kernel_Sleep</code></td><td>範囲と起動状態を検査し、割込み状態を確認してからsleep遷移</td><td>無効条件でKERNEL_INVALID。拒否時は取得したPSWを復元</td></tr>
+        <tr><td><code>Kernel_ThreadEntry</code></td><td>ユーザー関数を呼び、return後に現TCBをFINISHEDにする</td><td>関数return後の再開点は無限ループ</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>8. 起動・タイマ割込みの接続</h2>
+    <p><code>boot.asm</code>はリセット・例外ベクタとEIベクタテーブルを配置する。EIチャネル84のエントリは<code>_Kernel_TickEntry</code>を指し、その他はICUディスパッチャへ向く。<code>cstart.asm</code>はスタック、GP/EP、C領域初期化を行い、<code>Boot_Initialize</code>を呼んでから<code>main</code>へ移行する。</p>
+    <p><code>Boot.c</code>は保護レジスタ書込みを使い、MainOSC、PLL1、CPUクロック、周辺クロックの設定完了をポーリングする。タイムアウトや詳細なクロック異常報告は実装されていない。</p>
+  </section>
+
+  <section>
+    <h2>9. 検証範囲</h2>
+    <p><code>tests/kernel_scheduler_test.c</code>はOSTM APIを代替してスケジューラとタイマエラー伝播を検証する。<code>tests/ostm_test.c</code>は模擬レジスタを使い、OSTM開始、割込み要求クリア、停止・起動タイムアウトを検証する。</p>
+    <p>これらのテストは実RH850コンパイラ上のABI、EIベクタ、実際のOSTMレジスタ挙動、割込み周期、LCD I2C通信、実機のスタック余裕を検証しない。これらは実機試験項目として別途実施する。</p>
+  </section>
+  <footer class="muted small"><p>関連: <a href="../src/Kernel/Kernel.c">Kernel.c</a> · <a href="../src/Kernel/Context.asm">Context.asm</a> · <a href="../src/MCAL/boot.asm">boot.asm</a> · <a href="../src/MCAL/cstart.asm">cstart.asm</a> · <a href="../tests/kernel_scheduler_test.c">kernel_scheduler_test.c</a></p></footer>
+</main>
+</body>
+</html>

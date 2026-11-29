@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MinepyonRT Kernel Basic Design</title>
+  <style>
+    :root { color-scheme:light; --ink:#172033; --muted:#526078; --line:#d8dfeb; --panel:#f3f6fb; --accent:#185abd; --warn:#fff5d8; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:#fff; font:16px/1.7 "Segoe UI","Yu Gothic UI",Meiryo,sans-serif; }
+    main { max-width:1000px; margin:0 auto; padding:36px 24px 64px; }
+    h1,h2,h3 { line-height:1.3; } h1 { margin:0 0 8px; font-size:2rem; }
+    h2 { margin-top:38px; padding-bottom:8px; border-bottom:2px solid var(--line); }
+    h3 { margin-top:24px; }
+    .lead,.muted { color:var(--muted); }
+    .meta,.note { padding:14px 18px; border:1px solid var(--line); border-radius:10px; background:var(--panel); }
+    .note { background:var(--warn); }
+    nav { display:flex; flex-wrap:wrap; gap:12px; margin:20px 0 28px; } nav a { color:var(--accent); }
+    table { width:100%; border-collapse:collapse; margin:16px 0 24px; }
+    th,td { border:1px solid var(--line); padding:10px 12px; text-align:left; vertical-align:top; }
+    th { background:var(--panel); }
+    code,pre { font-family:Consolas,"Cascadia Code",monospace; }
+    pre { padding:16px; overflow:auto; border:1px solid var(--line); border-radius:10px; background:#fbfcfe; }
+    figure { margin:20px 0; padding:18px; border:1px solid var(--line); border-radius:10px; background:#fbfcfe; }
+    svg { display:block; width:100%; height:auto; }
+    figcaption { margin-top:10px; color:var(--muted); font-size:.92rem; }
+    .small { font-size:.92rem; }
+    @media (max-width:640px) { main { padding:24px 14px 48px; } th,td { padding:8px; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>MinepyonRT カーネル 基本設計書</h1>
+    <p class="lead">カーネルの外部機能、運用条件、起動・実行シーケンスを定義する。</p>
+    <div class="meta"><strong>対象:</strong> <code>Kernel_Init</code>、<code>Kernel_Create</code>、<code>Kernel_Start</code>、<code>Kernel_Sleep</code><br>
+      <strong>設計ベース:</strong> 現行実装 <code>src/Kernel/Kernel.c</code> / <code>src/Kernel/Kernel.h</code></div>
+    <nav aria-label="設計書"><a href="kernel-architecture.html">アーキテクチャ設計書</a><a href="kernel-detailed-design.html">詳細設計書</a></nav>
+  </header>
+
+  <section>
+    <h2>1. 概要・適用範囲</h2>
+    <p>MinepyonRTカーネルは、起動前に登録した最大4本のCスレッドを、静的スタック上で実行する小規模スケジューラである。tick割込みによりコンテキストを切り替え、指定tick数のスリープを提供する。</p>
+    <p>対象は単一CPU・共有アドレス空間のRH850ファームウェア。動的スレッド生成、削除API、同期オブジェクト、プロセス分離、メモリ保護、割込みサービスAPIは範囲外。</p>
+    <figure>
+      <svg viewBox="0 0 960 450" role="img" aria-labelledby="basic-diagram-title basic-diagram-desc">
+        <title id="basic-diagram-title">MinepyonRTカーネルの構成図</title>
+        <desc id="basic-diagram-desc">リセット起動からアプリケーション、カーネル、デバイス層、OSTM0割込み、RH850コンテキスト切替への関係。</desc>
+        <defs>
+          <marker id="basic-arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#526078"/></marker>
+          <marker id="basic-arrow-start" markerWidth="10" markerHeight="10" refX="1" refY="3" orient="auto"><path d="M9,0 L9,6 L0,3 z" fill="#526078"/></marker>
+        </defs>
+        <g fill="#f3f6fb" stroke="#9eacc2" stroke-width="2">
+          <rect x="35" y="30" width="230" height="76" rx="12"/>
+          <rect x="365" y="30" width="230" height="76" rx="12"/>
+          <rect x="695" y="30" width="230" height="76" rx="12"/>
+          <rect x="45" y="175" width="255" height="112" rx="12"/>
+          <rect x="355" y="160" width="350" height="140" rx="12"/>
+          <rect x="755" y="175" width="170" height="100" rx="12"/>
+          <rect x="45" y="335" width="255" height="78" rx="12"/>
+          <rect x="355" y="340" width="350" height="78" rx="12"/>
+          <rect x="755" y="335" width="170" height="78" rx="12"/>
+        </g>
+        <g fill="#172033" font-family="Segoe UI, sans-serif" font-size="16" text-anchor="middle">
+          <text x="150" y="60"><tspan x="150">リセット／ベクタ</tspan><tspan x="150" dy="23">boot.asm</tspan></text>
+          <text x="480" y="60"><tspan x="480">Cランタイム／クロック</tspan><tspan x="480" dy="23">cstart.asm・Boot.c</tspan></text>
+          <text x="810" y="60"><tspan x="810">アプリケーション</tspan><tspan x="810" dy="23">main.c・各スレッド</tspan></text>
+          <text x="172" y="208"><tspan x="172">アプリケーション層</tspan><tspan x="172" dy="24">Kernel_Init / Create</tspan><tspan x="172" dy="22">Start / Sleep を呼出し</tspan></text>
+          <text x="530" y="200"><tspan x="530">カーネル層（Kernel.c）</tspan><tspan x="530" dy="24">API・TCB／状態管理</tspan><tspan x="530" dy="22">優先度選択・起床処理</tspan></text>
+          <text x="840" y="208"><tspan x="840">OSTM MCAL</tspan><tspan x="840" dy="24">OSTM0</tspan><tspan x="840" dy="22">EIチャネル84</tspan></text>
+          <text x="172" y="366"><tspan x="172">デバイス層</tspan><tspan x="172" dy="22">IOD / MCAL</tspan><tspan x="172" dy="20">例: LCD・RIIC</tspan></text>
+          <text x="530" y="370"><tspan x="530">RH850アーキテクチャ層</tspan><tspan x="530" dy="23">Context.asm</tspan><tspan x="530" dy="20">レジスタ保存／復元・割込み制御</tspan></text>
+          <text x="840" y="366"><tspan x="840">RH850 CPU</tspan><tspan x="840" dy="23">PSW・例外復帰</tspan></text>
+        </g>
+        <g stroke="#526078" stroke-width="2.5" fill="none" marker-end="url(#basic-arrow)">
+          <path d="M265 68 H360"/>
+          <path d="M595 68 H690"/>
+          <path d="M300 230 H350"/>
+          <path d="M170 287 V329"/>
+          <path d="M755 225 H710"/>
+          <path d="M705 379 H750"/>
+        </g>
+        <path d="M810 106 V132 H22 V230 H40" stroke="#526078" stroke-width="2.5" fill="none" marker-end="url(#basic-arrow)"/>
+        <path d="M530 300 V334" stroke="#526078" stroke-width="2.5" fill="none" marker-start="url(#basic-arrow-start)" marker-end="url(#basic-arrow)"/>
+        <path d="M355 378 H305" stroke="#526078" stroke-width="2.5" fill="none" marker-start="url(#basic-arrow-start)"/>
+        <g fill="#526078" font-family="Segoe UI, sans-serif" font-size="13">
+          <text x="628" y="220">tick割込み</text>
+          <text x="540" y="327">選択フレーム</text>
+          <text x="33" y="126">起動後main</text>
+          <text x="310" y="367">デバイス利用</text>
+        </g>
+      </svg>
+      <figcaption>上段はリセット後の起動経路、下段は実行時の主要層と依存関係を示す。tick割込みを受けてカーネルが次のスレッドを選び、アーキテクチャ層がコンテキストを復元する。</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>2. 外部インターフェース</h2>
+    <table>
+      <thead><tr><th>API</th><th>用途</th><th>入力・呼出し条件</th><th>結果</th></tr></thead>
+      <tbody>
+        <tr><td><code>void Kernel_Init(void)</code></td><td>カーネル管理状態を初期化</td><td>スレッド登録前に呼ぶ</td><td>戻り値なし。登録数、現在スレッド、tick、runningを初期化</td></tr>
+        <tr><td><code>Kernel_Result Kernel_Create(Kernel_Thread entry, uint8_t priority)</code></td><td>スレッドを登録して初期フレームを作成</td><td><code>entry != NULL</code>、priority != 255、Start前</td><td>成功、無効引数／状態、登録数上限を返す</td></tr>
+        <tr><td><code>Kernel_Result Kernel_Start(void)</code></td><td>アイドルスレッドとtickタイマを設定して最初のスレッドへ移行</td><td>1本以上登録済み、未起動</td><td>タイマ異常または入力状態異常。正常なコンテキスト移行後は通常戻らない</td></tr>
+        <tr><td><code>Kernel_Result Kernel_Sleep(uint32_t ticks)</code></td><td>呼出しスレッドを指定tick数だけ待機</td><td>実行中スレッド、割込み有効、1～0x7fffffff ticks</td><td>起床後 <code>KERNEL_OK</code>。条件不適合時 <code>KERNEL_INVALID</code></td></tr>
+      </tbody>
+    </table>
+    <table>
+      <thead><tr><th>結果値</th><th>意味</th></tr></thead>
+      <tbody>
+        <tr><td><code>KERNEL_OK</code></td><td>API処理成功</td></tr>
+        <tr><td><code>KERNEL_INVALID</code></td><td>NULL、優先度予約値、呼出し状態、Sleep範囲などの不正</td></tr>
+        <tr><td><code>KERNEL_FULL</code></td><td>ユーザースレッド登録数が4本に達した</td></tr>
+        <tr><td><code>KERNEL_TIMER_ERROR</code></td><td>OSTM0停止／起動状態の待合せが上限内に完了しなかった</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>3. スレッド仕様</h2>
+    <ul>
+      <li>関数型は <code>void (*)(void)</code>。引数や戻り値は持たない。</li>
+      <li>ユーザースレッドは最大4本、各スタックは2 KiB。アイドル用にも2 KiB確保する。</li>
+      <li>優先度は0～254。小さい値ほど高優先度。255はアイドル専用。</li>
+      <li>同じ優先度のREADYスレッドはtickごとに巡回する。</li>
+      <li>スレッド関数がreturnした場合、そのスレッドはFINISHED状態となる。</li>
+      <li>スレッド登録はKernel_Start前のみ。起動後のCreateは不正として扱う。</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>4. 起動・実行シーケンス</h2>
+    <ol>
+      <li>リセットベクタからCPU／Cランタイムの初期化を行い、<code>Boot_Initialize</code>でクロックを設定する。</li>
+      <li>アプリケーションが必要なデバイスを初期化する。</li>
+      <li><code>Kernel_Init</code>を呼ぶ。</li>
+      <li><code>Kernel_Create</code>でスレッドを登録する。登録失敗時はアプリケーション側でエラー処理する。</li>
+      <li><code>Kernel_Start</code>がアイドルスレッド、最初の実行スレッド、OSTM0を準備する。</li>
+      <li>OSTM0 tickごとに経過tickと起床時刻を更新し、次のREADYスレッドのコンテキストへ復帰する。</li>
+    </ol>
+    <pre aria-label="初期化の例"><code>Kernel_Init();
+Kernel_Create(DisplayThread, 0U);
+Kernel_Create(WorkerThread, 1U);
+Kernel_Start();</code></pre>
+    <p>上記は呼出し順の説明用。戻り値の確認を省略してよいという意味ではない。</p>
+  </section>
+
+  <section>
+    <h2>5. 基本動作・運用条件</h2>
+    <h3>優先度とアイドル</h3>
+    <p>常にREADYスレッドから最小の優先度値を選ぶ。同じ優先度の候補は現在スレッドの次から走査する。全ユーザースレッドがsleepingまたはfinishedの場合は優先度255のアイドルスレッドを実行する。</p>
+    <h3>Sleep</h3>
+    <p>Sleepは呼出しスレッドをSLEEPINGにしてから割込み状態を復元し、状態がREADYに戻るまで待つ。tick処理がwake tick到達を検出してREADYへ戻す。tick単位の待機であり、壁時計精度はタイマ設定に依存する。</p>
+    <h3>タイマ・割込み</h3>
+    <p>カーネルはOSTM MCALを通じてOSTM0を使用し、ベクタテーブル上の割込みチャネル84からカーネルtickエントリへ入る設計。カーネルが指定する比較値は59999。1 ms周期という前提はCPU／タイマクロックが想定どおりの場合に限り、実機測定で確認する。</p>
+    <p class="note"><strong>使用制約:</strong> <code>Kernel_Sleep</code>は割込みハンドラや割込み禁止区間から呼ばない。現行APIにはスレッド終了後の再利用・join・yieldやスタック使用量の監視はない。</p>
+  </section>
+
+  <section>
+    <h2>6. 障害・制限事項</h2>
+    <ul>
+      <li>Kernel_Start前にユーザースレッドが0本なら開始要求は無効。</li>
+      <li>タイマ開始待ちが失敗すると <code>KERNEL_TIMER_ERROR</code> を返す。ハードウェアを含む回復処理は呼出し側の責任。</li>
+      <li>未処理の例外・トラップおよび未実装ICU割込みハンドラは停止ループに入る。</li>
+      <li>コンテキスト保存は整数レジスタ主体。浮動小数点レジスタを使用するスレッドはサポート対象外。</li>
+      <li>既存のホストテストはスケジューラロジックを対象とし、RH850の実機割込み・コンテキスト復帰を保証しない。</li>
+    </ul>
+  </section>
+  <footer class="muted small"><p>関連: <a href="../src/Kernel/Kernel.h">Kernel.h</a> · <a href="../src/APP/main.c">main.c</a> · <a href="../src/MCAL/Boot.c">Boot.c</a> · <a href="../src/MCAL/boot.asm">boot.asm</a></p></footer>
+</main>
+</body>
+</html>
