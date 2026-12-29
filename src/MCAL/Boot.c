@@ -2,6 +2,7 @@
     include
 -------------------------------------------------------------------------------------------------*/
 #include "type.h"
+#include "ICU.h"
 
 /*-------------------------------------------------------------------------------------------------
     define
@@ -23,7 +24,6 @@
 #define CPU_CLOCK_DIVIDE_120   0x00000011UL
 #define CLOCK_SOURCE_MASK      0x00000003UL
 
-#define REG32( address ) ( * ( volatile uint32 * )( uintptr )( address ) )
 #define PROTECTED_WRITE( command, reg, value ) \
     do {                                      \
         ( command ) = WRITE_PROTECT_COMMAND;  \
@@ -185,6 +185,7 @@ void Boot_Initialize( void )
     Boot_SetPLL1( );
     Boot_SetCPUClock( );
     Boot_SetPeripheralClock( );
+    ICU_Constructor( );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -202,17 +203,6 @@ void TrapHandler( void )
 -------------------------------------------------------------------------------------------------*/
 void TrapHandler_EI( void )
 {
-    for ( ; ; )
-    {
-    }
-}
-
-/*-------------------------------------------------------------------------------------------------
-    ICU_Handler
--------------------------------------------------------------------------------------------------*/
-void ICU_Handler( uint16 channel )
-{
-    ( void )channel;
     for ( ; ; )
     {
     }

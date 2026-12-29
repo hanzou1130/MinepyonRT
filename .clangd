@@ -1,8 +1,19 @@
 CompileFlags:
   Add:
     - -IC:/MinepyonRT/src
+    - -IC:/MinepyonRT/src/Kernel
+    - -IC:/MinepyonRT/src/Kernel/Debug
+    - -IC:/MinepyonRT/src/Kernel/Mutex
     - -IC:/MinepyonRT/src/MCAL
-    - -IC:/MinepyonRT/src/IOD
+    - -IC:/MinepyonRT/src/MCAL/ICU
+    - -IC:/MinepyonRT/src/MCAL/INTP
+    - -IC:/MinepyonRT/src/MCAL/LED17
+    - -IC:/MinepyonRT/src/MCAL/OSTM
+    - -IC:/MinepyonRT/src/MCAL/PORT
+    - -IC:/MinepyonRT/src/MCAL/RIIC
+    - -IC:/MinepyonRT/src/MCAL/RLIN3
+    - -IC:/MinepyonRT/src/MCAL/TAUJ
+    - -IC:/MinepyonRT/src/VDI
     - -Wno-main-return-type
 Diagnostics:
   Suppress:
@@ -14,6 +25,7 @@ CompileFlags:
   Remove:
     - -Xcpu=*
     - -gdb_compatible
+    - -goptimize
     - -Xcharacter_set=*
     - -Xmsg_lang=*
     - -Osize
@@ -24,8 +36,15 @@ CompileFlags:
     - --target=i386-unknown-none-elf
     - -nostdinc
     - "-IC:/Program Files (x86)/Renesas Electronics/CS+/CC/CC-RH/V2.07.00/inc"
+    # CC-RH's builtin has a different signature from Clang's builtin.
+    - -D__builtin_va_start=__ccrh_builtin_va_start
 ---
 If:
   PathMatch: tests/.*
 CompileFlags:
   CompilationDatabase: None
+---
+If:
+  PathMatch: '.*_test\.[^/]*'
+Index:
+  Background: Skip

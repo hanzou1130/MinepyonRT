@@ -36,7 +36,7 @@
     <h1>MinepyonRT カーネル アーキテクチャ設計書</h1>
     <p class="lead">RH850向けの小規模な、静的構成・共有アドレス空間型カーネルの構造を定義する。</p>
     <div class="meta"><strong>対象:</strong> 現行ソースのカーネル、起動処理、OSTM0 tick、デモアプリケーション<br>
-      <strong>設計根拠:</strong> <code>src/Kernel/Kernel.c</code>、<code>src/Kernel/Context.asm</code>、<code>src/MCAL/OSTM.c</code>、<code>src/MCAL/boot.asm</code></div>
+      <strong>設計根拠:</strong> <code>src/Kernel/Kernel.c</code>、<code>src/Kernel/Context.asm</code>、<code>src/MCAL/OSTM/OSTM.c</code>、<code>src/MCAL/boot.asm</code></div>
     <nav aria-label="設計書"><a href="kernel-basic-design.html">基本設計書</a><a href="kernel-detailed-design.html">詳細設計書</a></nav>
   </header>
 
@@ -106,12 +106,13 @@
     <h2>3. スケジューリングモデル</h2>
     <ul>
       <li>優先度値が小さいスレッドを高優先度として扱う。優先度 <code>255</code> はアイドル専用。</li>
-      <li>同一優先度のREADYスレッドは、現在スレッドの次から走査することでtickごとに巡回する。</li>
+      <li><code>KERNEL_TIME_SLICE_MS</code>（既定1 ms）で同一優先度のタイムスライスを設定し、スライス終了時またはSleep時にスレッドをキュー末尾へ移す。高優先度スレッドによる中断後も残りスライスを維持する。</li>
+      <li>スリープ開始時は直ちに他のREADYスレッドへ切り替える。</li>
       <li>高優先度スレッドがスリープからREADYになると、そのtick処理後に選択される。</li>
       <li>ユーザースレッドが関数から戻るとFINISHEDとなり、以降は再実行されない。</li>
       <li>READYユーザースレッドがない場合はアイドルスレッドが実行される。</li>
     </ul>
-    <p class="note"><strong>実装上の注意:</strong> これはtick駆動のプリエンプティブな切替であり、同一優先度スレッド間のタイムスライスもtickに依存する。割込みのネスト、浮動小数点コンテキスト、スタックオーバーフロー検出、他の割込みハンドラとの統合は実装されていない。</p>
+    <p class="note"><strong>実装上の注意:</strong> プリエンプティブな切替と同一優先度スレッド間のタイムスライスはtickに依存し、Sleep開始時にも切り替える。割込みのネスト、浮動小数点コンテキスト、スタックオーバーフロー検出、他の割込みハンドラとの統合は実装されていない。</p>
   </section>
 
   <section>

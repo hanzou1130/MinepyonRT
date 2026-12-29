@@ -4,6 +4,8 @@ EI_CHANNEL_COUNT           .set 358
 
     .section "RESET", text
     .align 512
+    .public _ResetVector
+_ResetVector:
     jr32 __start
 
     .align 16
@@ -106,9 +108,98 @@ _INT_Vectors:
     .section ".text", text
     .align 2
 _ICU_Dispatcher:
+    addi -144, sp, sp
+    $nowarning
+    st.w r1, 0[sp]
+    $warning
+    st.w r2, 4[sp]
+    st.w r4, 8[sp]
+    st.w r5, 12[sp]
+    st.w r6, 16[sp]
+    st.w r7, 20[sp]
+    st.w r8, 24[sp]
+    st.w r9, 28[sp]
+    st.w r10, 32[sp]
+    st.w r11, 36[sp]
+    st.w r12, 40[sp]
+    st.w r13, 44[sp]
+    st.w r14, 48[sp]
+    st.w r15, 52[sp]
+    st.w r16, 56[sp]
+    st.w r17, 60[sp]
+    st.w r18, 64[sp]
+    st.w r19, 68[sp]
+    st.w r20, 72[sp]
+    st.w r21, 76[sp]
+    st.w r22, 80[sp]
+    st.w r23, 84[sp]
+    st.w r24, 88[sp]
+    st.w r25, 92[sp]
+    st.w r26, 96[sp]
+    st.w r27, 100[sp]
+    st.w r28, 104[sp]
+    st.w r29, 108[sp]
+    st.w r30, 112[sp]
+    st.w r31, 116[sp]
+    stsr 0, r10, 0
+    st.w r10, 120[sp]
+    stsr 1, r10, 0
+    st.w r10, 124[sp]
+    stsr 16, r10, 0
+    st.w r10, 128[sp]
+    stsr 17, r10, 0
+    st.w r10, 132[sp]
+    stsr 20, r10, 0
+    st.w r10, 136[sp]
     stsr 13, r6, 0
     andi 0x01FF, r6, r6
-    jarl _ICU_Handler, lp
+    jarl32 _ICU_Handler, lp
+    mov sp, r6
+    jarl32 _Kernel_InterruptExit, lp
+    mov r10, sp
+    ld.w 120[sp], r10
+    ldsr r10, 0, 0
+    ld.w 124[sp], r10
+    ldsr r10, 1, 0
+    ld.w 128[sp], r10
+    ldsr r10, 16, 0
+    ld.w 132[sp], r10
+    ldsr r10, 17, 0
+    ld.w 136[sp], r10
+    ldsr r10, 20, 0
+    $nowarning
+    ld.w 0[sp], r1
+    $warning
+    ld.w 4[sp], r2
+    ld.w 8[sp], r4
+    ld.w 12[sp], r5
+    ld.w 16[sp], r6
+    ld.w 20[sp], r7
+    ld.w 24[sp], r8
+    ld.w 28[sp], r9
+    ld.w 32[sp], r10
+    ld.w 36[sp], r11
+    ld.w 40[sp], r12
+    ld.w 44[sp], r13
+    ld.w 48[sp], r14
+    ld.w 52[sp], r15
+    ld.w 56[sp], r16
+    ld.w 60[sp], r17
+    ld.w 64[sp], r18
+    ld.w 68[sp], r19
+    ld.w 72[sp], r20
+    ld.w 76[sp], r21
+    ld.w 80[sp], r22
+    ld.w 84[sp], r23
+    ld.w 88[sp], r24
+    ld.w 92[sp], r25
+    ld.w 96[sp], r26
+    ld.w 100[sp], r27
+    ld.w 104[sp], r28
+    ld.w 108[sp], r29
+    ld.w 112[sp], r30
+    ld.w 116[sp], r31
+    addi 144, sp, sp
     eiret
 
     .align 2

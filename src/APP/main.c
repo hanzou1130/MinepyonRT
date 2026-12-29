@@ -9,29 +9,185 @@
 /*-------------------------------------------------------------------------------------------------
     include
 -------------------------------------------------------------------------------------------------*/
+#include    <stdio.h>
+#include    "type.h"
 #include    "LCD2004.h"
+#include    "INTP.h"
+#include    "PORT.h"
 #include    "RIIC.h"
-#include    "Kernel/Kernel.h"
+#include    "RLIN3.h"
+#include    "VDI.h"
+#include    "Kernel.h"
+#include    "Mutex.h"
+#include    "Debug.h"
 
 /*-------------------------------------------------------------------------------------------------
     define
 -------------------------------------------------------------------------------------------------*/
-#define I2C_CLOCK_HZ        555556UL
+#define DEBUG_INTERVAL_TICKS    200U
+#define I2C_CLOCK_HZ            555556UL
+#define LCD_ADDRESS             0x27U
+#define BUTTON_PORT             8U
+#define BUTTON_PIN              2U
+#define BUTTON_INTP_CHANNEL     6U
+#define BUTTON_ICU_CHANNEL      128U
+#define BUTTON_DEBOUNCE_TICKS   20U
+#define LCD_RECEIVE_COLUMNS     12U
 
 /*-------------------------------------------------------------------------------------------------
     object
 -------------------------------------------------------------------------------------------------*/
 static volatile uint32 counterA;
 static volatile uint32 counterB;
+static RLIN3    usb;
+static Debug    UsbDebug;
+static INTP     button;
+static Kernel_Event buttonEvent;
+static Mutex lcdStartupMutex = Mutex_INITIALIZER;
+static uint8 peripheralsStopped;
+static PORT_Level previousButtonLevel = PORT_LEVEL_HIGH;
+
+/*-------------------------------------------------------------------------------------------------
+    ButtonInterrupt
+-------------------------------------------------------------------------------------------------*/
+static void ButtonInterrupt( void )
+{
+    if ( Kernel_EventSignalFromISR( & buttonEvent ) != KERNEL_OK )
+    {
+        KernelFail( );
+    }
+}
+
+/*-------------------------------------------------------------------------------------------------
+    UpdateButton
+-------------------------------------------------------------------------------------------------*/
+static void UpdateButton( void )
+{
+    PORT_Level level;
+
+    if ( PORT_Read( INTP_AsPort( & button ), & level ) != PORT_RESULT_OK )
+    {
+        return;
+    }
+    if ( MutexLock( & lcdStartupMutex ) != KERNEL_OK )
+    {
+        KernelFail( );
+        return;
+    }
+    if ( level == PORT_LEVEL_LOW && previousButtonLevel == PORT_LEVEL_HIGH )
+    {
+        if ( peripheralsStopped != 0U )
+        {
+            Kernel_Wakeup   ( &usb );
+            peripheralsStopped = 0U;
+            LCD_WriteStringAt( 3 , 1 , "WAKEUP" );
+        }
+        else
+        {
+            LCD_WriteStringAt( 3 , 1 , "SLEEP " );
+            Kernel_Sleep( & usb );
+            peripheralsStopped = 1U;
+        }
+    }
+    else if ( peripheralsStopped == 0U )
+    {
+    }
+    previousButtonLevel = level;
+    if ( MutexUnlock( & lcdStartupMutex ) != KERNEL_OK )
+    {
+        KernelFail( );
+    }
+}
+
+/*-------------------------------------------------------------------------------------------------
+    WaitForLcdStartup
+-------------------------------------------------------------------------------------------------*/
+static void WaitForLcdStartup( void )
+{
+    if ( MutexLock( & lcdStartupMutex ) != KERNEL_OK ||
+         MutexUnlock( & lcdStartupMutex ) != KERNEL_OK )
+    {
+        KernelFail( );
+    }
+}
+
+/*-------------------------------------------------------------------------------------------------
+    WriteLcd
+-------------------------------------------------------------------------------------------------*/
+static void WriteLcd( uint8 row, uint8 column, const char * text )
+{
+    if ( MutexLock( & lcdStartupMutex ) != KERNEL_OK )
+    {
+        KernelFail( );
+        return;
+    }
+    if ( peripheralsStopped == 0U )
+    {
+        LCD_WriteStringAt( row, column, text );
+    }
+    if ( MutexUnlock( & lcdStartupMutex ) != KERNEL_OK )
+    {
+        KernelFail( );
+    }
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TransmitDebug
+-------------------------------------------------------------------------------------------------*/
+static void TransmitDebug( const char * text )
+{
+    if ( MutexLock( & lcdStartupMutex ) != KERNEL_OK )
+    {
+        KernelFail( );
+        return;
+    }
+    if ( peripheralsStopped == 0U )
+    {
+        Debug_Transmit( & UsbDebug, text );
+    }
+    if ( MutexUnlock( & lcdStartupMutex ) != KERNEL_OK )
+    {
+        KernelFail( );
+    }
+}
+
+/*-------------------------------------------------------------------------------------------------
+    InitializeLcd
+-------------------------------------------------------------------------------------------------*/
+static void InitializeLcd( void )
+{
+    if ( MutexLock( & lcdStartupMutex ) != KERNEL_OK )
+    {
+        KernelFail( );
+    }
+    LCD_Initialize( LCD_ADDRESS );
+    LCD_Transmit( 0U, "MinepyonRT" );
+    LCD_Transmit( 1U, "THREAD A: " );
+    LCD_Transmit( 2U, "THREAD B: " );
+    if ( MutexUnlock( & lcdStartupMutex ) != KERNEL_OK )
+    {
+        KernelFail( );
+    }
+}
 
 /*-------------------------------------------------------------------------------------------------
     ThreadA
 -------------------------------------------------------------------------------------------------*/
 static void ThreadA( void )
 {
+    char message[ 20 ];
+
+    WaitForLcdStartup( );
     for ( ; ; )
     {
         counterA++;
+        sprintf( message, "THREAD A: %08lX ", ( unsigned long )counterA );
+        TransmitDebug( message );
+        WriteLcd( 1U, 10U, & message[ sizeof( "THREAD A: " ) - 1U ] );
+        if ( Kernel_Wait( DEBUG_INTERVAL_TICKS ) != KERNEL_OK )
+        {
+            KernelFail( );
+        }
     }
 }
 
@@ -40,48 +196,73 @@ static void ThreadA( void )
 -------------------------------------------------------------------------------------------------*/
 static void ThreadB( void )
 {
+    char message[ ] = "THREAD B: 00000000\r\n";
+
+    WaitForLcdStartup( );
     for ( ; ; )
     {
-        counterB++;
-    }
-}
-
-/*-------------------------------------------------------------------------------------------------
-    FormatCounter
--------------------------------------------------------------------------------------------------*/
-static void FormatCounter( char * line, uint32 value )
-{
-    static const char digits[ ] = "0123456789ABCDEF";
-    uint8 i;
-
-    for ( i = 0U; i < 8U; i ++ )
-    {
-        line[ i ] = digits[ ( value >> ( 28U - 4U * i ) ) & 0xFU ];
-    }
-    line[ 8 ] = '\0';
-}
-
-/*-------------------------------------------------------------------------------------------------
-    DisplayThread
--------------------------------------------------------------------------------------------------*/
-static void DisplayThread( void )
-{
-    char line[ 9 ];
-
-    LCD_WriteString ( 1U, "THREAD A: " );
-    LCD_WriteString ( 2U, "THREAD B: " );
-
-    for ( ; ; )
-    {
-        FormatCounter       ( line  , counterA   );
-        LCD_WriteStringAt   ( 1U    , 10U , line );
-        FormatCounter       ( line  , counterB   );
-        LCD_WriteStringAt   ( 2U    , 10U , line );
-
-        if ( KernelSleep( 200U ) != KERNEL_OK )
+        counterB ++;
+        sprintf( message, "THREAD B: %08lX\r\n", ( unsigned long )counterB );
+        TransmitDebug( message );
+        message[ sizeof( "THREAD B: 00000000" ) - 1U ] = '\0';
+        WriteLcd( 2U, 10U, & message[ sizeof( "THREAD B: " ) - 1U ] );
+        if ( Kernel_Wait( DEBUG_INTERVAL_TICKS ) != KERNEL_OK )
         {
-            return;
+            KernelFail( );
         }
+    }
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadC
+-------------------------------------------------------------------------------------------------*/
+static void ThreadC( void )
+{
+    char    message[ 80 ];
+    char    display[ LCD_RECEIVE_COLUMNS + 1U ];
+    uint32  i;
+
+    WaitForLcdStartup( );
+    for ( ; ; )
+    {
+        Debug_Receive   ( &UsbDebug , message , sizeof( message ) );
+        for ( i = 0U; i < LCD_RECEIVE_COLUMNS && message[ i ] != '\0'; i ++ )
+        {
+            display[ i ] = message[ i ];
+        }
+        for ( ; i < LCD_RECEIVE_COLUMNS; i ++ )
+        {
+            display[ i ] = ' ';
+        }
+        display[ LCD_RECEIVE_COLUMNS ] = '\0';
+        WriteLcd( 3U, 0U, display );
+    }
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadINT
+-------------------------------------------------------------------------------------------------*/
+static void ThreadINT( void )
+{
+    uint32 result;
+
+    WaitForLcdStartup( );
+    UpdateButton( );
+    for ( ; ; )
+    {
+        if ( Kernel_EventWait( & buttonEvent, KERNEL_EVENT_WAIT_FOREVER ) != KERNEL_OK )
+        {
+            KernelFail( );
+        }
+        do
+        {
+            result = Kernel_EventWait( & buttonEvent, BUTTON_DEBOUNCE_TICKS );
+            if ( result != KERNEL_OK && result != KERNEL_TIMEOUT )
+            {
+                KernelFail( );
+            }
+        } while ( result == KERNEL_OK );
+        UpdateButton( );
     }
 }
 
@@ -90,46 +271,27 @@ static void DisplayThread( void )
 -------------------------------------------------------------------------------------------------*/
 void    main( void )
 {
-    static const uint8 candidates[ 2 ] = { 0x27U, 0x3FU };
-    static const uint8 probe = 0x08U;
-    uint8 i;
-    uint8 address = 0U;
-    RIIC_Result result;
+    RLIN3_Constructor   ( & usb , UNIT0 );
+
+    Debug_Constructor   ( & UsbDebug    , &usb.vdi );
 
     RIIC0_Initialize( I2C_CLOCK_HZ );
 
-    for ( i = 0U; i < 2U; i++ )
-    {
-        result = RIIC0_Write( candidates[ i ], &probe, 1U );
-        if ( result == RIIC_RESULT_OK )
-        {
-            address = candidates[ i ];
-            break;
-        }
-        if ( result != RIIC_RESULT_NACK )
-        {
-            break;
-        }
-    }
-
-    if ( address == 0U )
+    Kernel_Init     ( );
+    Kernel_EventInit( & buttonEvent );
+    INTP_Constructor( & button, BUTTON_PORT, BUTTON_PIN, BUTTON_INTP_CHANNEL, BUTTON_ICU_CHANNEL );
+    INTP_Initialize( & button );
+    INTP_SetSense( & button, ICU_EXT_SENSE_BOTH_EDGE );
+    INTP_SetCallback( & button, ButtonInterrupt );
+    INTP_Enable( & button );
+    if ( Kernel_Create( InitializeLcd, 0U ) != KERNEL_OK ||
+         Kernel_Create( ThreadA, 1U ) != KERNEL_OK ||
+         Kernel_Create( ThreadB, 1U ) != KERNEL_OK ||
+         Kernel_Create( ThreadC, 1U ) != KERNEL_OK ||
+         Kernel_Create( ThreadINT, 1U ) != KERNEL_OK ||
+         KernelStart( ) != KERNEL_OK )
     {
         KernelFail( );
-    }
-
-    if ( LCD_Initialize( address ) != RIIC_RESULT_OK )
-    {
-      KernelFail( );
-    }
-    LCD_WriteString( 0U, "MinepyonRT" );
-
-    Kernel_Init( );
-    if ( ( Kernel_Create( DisplayThread , 0U ) != KERNEL_OK ) ||
-         ( Kernel_Create( ThreadA       , 1U ) != KERNEL_OK ) ||
-         ( Kernel_Create( ThreadB       , 1U ) != KERNEL_OK ) ||
-         ( KernelStart  ( ) != KERNEL_OK ) )
-    {
-      KernelFail( );
     }
 
     for ( ; ; )

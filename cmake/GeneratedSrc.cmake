@@ -13,6 +13,17 @@ add_executable(${PROJECT_NAME} ${PROJECT_SOURCES})
 target_include_directories(${PROJECT_NAME} PRIVATE
     "${RENESAS_CCRH_ROOT}/inc"
     "${CMAKE_SOURCE_DIR}/src"
+    "${CMAKE_SOURCE_DIR}/src/Kernel"
+    "${CMAKE_SOURCE_DIR}/src/Kernel/Debug"
+    "${CMAKE_SOURCE_DIR}/src/Kernel/Mutex"
     "${CMAKE_SOURCE_DIR}/src/MCAL"
-    "${CMAKE_SOURCE_DIR}/src/IOD"
+    "${CMAKE_SOURCE_DIR}/src/MCAL/ICU"
+    "${CMAKE_SOURCE_DIR}/src/MCAL/INTP"
+    "${CMAKE_SOURCE_DIR}/src/MCAL/LED17"
+    "${CMAKE_SOURCE_DIR}/src/MCAL/OSTM"
+    "${CMAKE_SOURCE_DIR}/src/MCAL/PORT"
+    "${CMAKE_SOURCE_DIR}/src/MCAL/RIIC"
+    "${CMAKE_SOURCE_DIR}/src/MCAL/RLIN3"
+    "${CMAKE_SOURCE_DIR}/src/MCAL/TAUJ"
+    "${CMAKE_SOURCE_DIR}/src/VDI"
 )

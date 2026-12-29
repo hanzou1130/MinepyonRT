@@ -68,7 +68,7 @@
           <text x="172" y="208"><tspan x="172">アプリケーション層</tspan><tspan x="172" dy="24">Kernel_Init / Create</tspan><tspan x="172" dy="22">Start / Sleep を呼出し</tspan></text>
           <text x="530" y="200"><tspan x="530">カーネル層（Kernel.c）</tspan><tspan x="530" dy="24">API・TCB／状態管理</tspan><tspan x="530" dy="22">優先度選択・起床処理</tspan></text>
           <text x="840" y="208"><tspan x="840">OSTM MCAL</tspan><tspan x="840" dy="24">OSTM0</tspan><tspan x="840" dy="22">EIチャネル84</tspan></text>
-          <text x="172" y="366"><tspan x="172">デバイス層</tspan><tspan x="172" dy="22">IOD / MCAL</tspan><tspan x="172" dy="20">例: LCD・RIIC</tspan></text>
+          <text x="172" y="366"><tspan x="172">デバイス層</tspan><tspan x="172" dy="22">VDI / MCAL</tspan><tspan x="172" dy="20">例: LCD・RIIC</tspan></text>
           <text x="530" y="370"><tspan x="530">RH850アーキテクチャ層</tspan><tspan x="530" dy="23">Context.asm</tspan><tspan x="530" dy="20">レジスタ保存／復元・割込み制御</tspan></text>
           <text x="840" y="366"><tspan x="840">RH850 CPU</tspan><tspan x="840" dy="23">PSW・例外復帰</tspan></text>
         </g>
@@ -100,11 +100,12 @@
       <thead><tr><th>API</th><th>用途</th><th>入力・呼出し条件</th><th>結果</th></tr></thead>
       <tbody>
         <tr><td><code>void Kernel_Init(void)</code></td><td>カーネル管理状態を初期化</td><td>スレッド登録前に呼ぶ</td><td>戻り値なし。登録数、現在スレッド、tick、runningを初期化</td></tr>
-        <tr><td><code>Kernel_Result Kernel_Create(Kernel_Thread entry, uint8 priority)</code></td><td>スレッドを登録して初期フレームを作成</td><td><code>entry != NULL</code>、priority != 255、Start前</td><td>成功、無効引数／状態、登録数上限を返す</td></tr>
-        <tr><td><code>Kernel_Result KernelStart(void)</code></td><td>アイドルスレッドとtickタイマを設定して最初のスレッドへ移行</td><td>1本以上登録済み、未起動</td><td>タイマ異常または入力状態異常。正常なコンテキスト移行後は通常戻らない</td></tr>
-        <tr><td><code>Kernel_Result KernelSleep(uint32 ticks)</code></td><td>呼出しスレッドを指定tick数だけ待機</td><td>実行中スレッド、割込み有効、1～0x7fffffff ticks</td><td>起床後 <code>KERNEL_OK</code>。条件不適合時 <code>KERNEL_INVALID</code></td></tr>
+        <tr><td><code>uint32 Kernel_Create(Kernel_Thread entry, uint8 priority)</code></td><td>スレッドを登録して初期フレームを作成</td><td><code>entry != NULL</code>、priority != 255、Start前</td><td>成功、無効引数／状態、登録数上限を返す</td></tr>
+        <tr><td><code>uint32 KernelStart(void)</code></td><td>アイドルスレッドとtickタイマを設定して最初のスレッドへ移行</td><td>1本以上登録済み、未起動</td><td>タイマ異常または入力状態異常。正常なコンテキスト移行後は通常戻らない</td></tr>
+        <tr><td><code>uint32 KernelSleep(uint32 ticks)</code></td><td>呼出しスレッドを指定tick数だけ待機</td><td>実行中スレッド、割込み有効、1～0x7fffffff ticks</td><td>起床後 <code>KERNEL_OK</code>。条件不適合時 <code>KERNEL_INVALID</code></td></tr>
       </tbody>
     </table>
+    <p>結果値は <code>uint32</code> 型。</p>
     <table>
       <thead><tr><th>結果値</th><th>意味</th></tr></thead>
       <tbody>
@@ -122,7 +123,7 @@
       <li>関数型は <code>void (*)(void)</code>。引数や戻り値は持たない。</li>
       <li>ユーザースレッドは最大4本、各スタックは2 KiB。アイドル用にも2 KiB確保する。</li>
       <li>優先度は0～254。小さい値ほど高優先度。255はアイドル専用。</li>
-      <li>同じ優先度のREADYスレッドはtickごとに巡回する。</li>
+      <li>同じ優先度のREADYスレッドは <code>KERNEL_TIME_SLICE_MS</code>（既定1 ms、1～0xffffffff ms）ごとに巡回し、高優先度スレッドの割込み後も残り時間を維持する。</li>
       <li>スレッド関数がreturnした場合、そのスレッドはFINISHED状態となる。</li>
       <li>スレッド登録はKernelStart前のみ。起動後のCreateは不正として扱う。</li>
     </ul>
@@ -139,8 +140,9 @@
       <li>OSTM0 tickごとに経過tickと起床時刻を更新し、次のREADYスレッドのコンテキストへ復帰する。</li>
     </ol>
     <pre aria-label="初期化の例"><code>Kernel_Init();
-Kernel_Create(DisplayThread, 0U);
-Kernel_Create(WorkerThread, 1U);
+Kernel_Create(SerialTestThread, 0U);
+Kernel_Create(ThreadA, 1U);
+Kernel_Create(ThreadB, 1U);
 KernelStart();</code></pre>
     <p>上記は呼出し順の説明用。戻り値の確認を省略してよいという意味ではない。</p>
   </section>
@@ -148,9 +150,9 @@ KernelStart();</code></pre>
   <section>
     <h2>5. 基本動作・運用条件</h2>
     <h3>優先度とアイドル</h3>
-    <p>常にREADYスレッドから最小の優先度値を選ぶ。同じ優先度の候補は現在スレッドの次から走査する。全ユーザースレッドがsleepingまたはfinishedの場合は優先度255のアイドルスレッドを実行する。</p>
+    <p>常にREADYスレッドから最小の優先度値を選び、タイムスライス終了時またはSleep時にそのスレッドをキュー末尾に移動する。tickは設定にかかわらず1 msのままとする。全ユーザースレッドがsleepingまたはfinishedの場合は優先度255のアイドルスレッドを実行する。</p>
     <h3>Sleep</h3>
-    <p>Sleepは呼出しスレッドをSLEEPINGにしてから割込み状態を復元し、状態がREADYに戻るまで待つ。tick処理がwake tick到達を検出してREADYへ戻す。tick単位の待機であり、壁時計精度はタイマ設定に依存する。</p>
+    <p>Sleepは呼出しスレッドをSLEEPINGにして直ちに他のREADYスレッドへ切り替える。tick処理がwake tick到達を検出してREADYへ戻す。tick単位の待機であり、壁時計精度はタイマ設定に依存する。</p>
     <h3>タイマ・割込み</h3>
     <p>カーネルはOSTM MCALを通じてOSTM0を使用し、ベクタテーブル上の割込みチャネル84からカーネルtickエントリへ入る設計。カーネルが指定する比較値は59999。1 ms周期という前提はCPU／タイマクロックが想定どおりの場合に限り、実機測定で確認する。</p>
     <p class="note"><strong>使用制約:</strong> <code>KernelSleep</code>は割込みハンドラや割込み禁止区間から呼ばない。現行APIにはスレッド終了後の再利用・join・yieldやスタック使用量の監視はない。</p>

@@ -20,4 +20,11 @@ typedef uint64_t  uint64;
 typedef intptr_t  intptr;
 typedef uintptr_t uintptr;
 
+/*-------------------------------------------------------------------------------------------------
+    register
+-------------------------------------------------------------------------------------------------*/
+#define REG8( address )  ( * ( volatile uint8 * )( uintptr )( address ) )
+#define REG16( address ) ( * ( volatile uint16 * )( uintptr )( address ) )
+#define REG32( address ) ( * ( volatile uint32 * )( uintptr )( address ) )
+
 #endif

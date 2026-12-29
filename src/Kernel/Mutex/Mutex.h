@@ -1,27 +1,32 @@
-#ifndef OSTM_H
-#define OSTM_H
+#ifndef MUTEX_H
+#define MUTEX_H
 
 /*-------------------------------------------------------------------------------------------------
     include
 -------------------------------------------------------------------------------------------------*/
 #include "type.h"
+#include "MutexQueue.h"
 
 /*-------------------------------------------------------------------------------------------------
-    OSTM_Result
+    Mutex
 -------------------------------------------------------------------------------------------------*/
-typedef enum
+struct TCB;
+typedef struct Mutex
 {
-    OSTM_RESULT_OK = 0,
-    OSTM_RESULT_TIMEOUT
-} OSTM_Result;
+    struct TCB * owner;
+    MutexQueue waitQueue;
+    struct Mutex * nextOwned;
+} Mutex;
 
 /*-------------------------------------------------------------------------------------------------
-    OSTM0_Start
+    Mutex_API
 -------------------------------------------------------------------------------------------------*/
-OSTM_Result OSTM0_Start(uint32 compare);
-/*-------------------------------------------------------------------------------------------------
-    OSTM0_ClearInterrupt
--------------------------------------------------------------------------------------------------*/
-void OSTM0_ClearInterrupt(void);
+/* Initialize before use; do not call from interrupts or with thread interrupts disabled.
+   Mutexes are non-recursive and require release before thread return or kernel start.
+   Priority inheritance is transitive; waiters are selected by priority, then FIFO. */
+#define Mutex_INITIALIZER { 0, { 0, 0 }, 0 }
+
+uint32 MutexLock  ( Mutex * mutex );
+uint32 MutexUnlock( Mutex * mutex );
 
 #endif

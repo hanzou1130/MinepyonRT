@@ -11,6 +11,7 @@
     .public _Kernel_ArchStart
     .public _Kernel_ArchLock
     .public _Kernel_ArchUnlock
+    .public _Kernel_Yield
     .public _Kernel_TickEntry
 
 ; Frame: r1, r2, r4-r31, EIPC, EIPSW, CTPC, CTPSW, CTBP.
@@ -32,7 +33,7 @@ _Kernel_ArchInitFrame:
 ;    _Kernel_ArchLock
 ;-------------------------------------------------------------------------------------------------
 _Kernel_ArchLock:
-    stsr 5, r10, 0
+    stsr 5, r10, 0                         ;    PSW
     di
     syncp
     jmp [lp]
@@ -53,10 +54,31 @@ _Kernel_ArchStart:
     br .L.restore
 
 ;-------------------------------------------------------------------------------------------------
+;    _Kernel_Yield
+;-------------------------------------------------------------------------------------------------
+_Kernel_Yield:
+    addi -144, sp, sp
+    st.w r10, 32[sp]
+    ; Kernel_Wait holds interrupts disabled; r6 contains its original PSW.
+    st.w lp, 120[sp]
+    st.w r6, 124[sp]
+    mov 1, r10
+    st.w r10, 140[sp]
+    br .L.save
+
+;-------------------------------------------------------------------------------------------------
 ;    _Kernel_TickEntry
 ;-------------------------------------------------------------------------------------------------
 _Kernel_TickEntry:
     addi -144, sp, sp
+    st.w r10, 32[sp]
+    stsr 0, r10, 0
+    st.w r10, 120[sp]
+    stsr 1, r10, 0
+    st.w r10, 124[sp]
+    st.w r0, 140[sp]
+
+.L.save:
     $nowarning
     st.w r1, 0[sp]
     $warning
@@ -67,7 +89,6 @@ _Kernel_TickEntry:
     st.w r7, 20[sp]
     st.w r8, 24[sp]
     st.w r9, 28[sp]
-    st.w r10, 32[sp]
     st.w r11, 36[sp]
     st.w r12, 40[sp]
     st.w r13, 44[sp]
@@ -89,18 +110,22 @@ _Kernel_TickEntry:
     st.w r29, 108[sp]
     st.w r30, 112[sp]
     st.w r31, 116[sp]
-    stsr 0, r10, 0
-    st.w r10, 120[sp]
-    stsr 1, r10, 0
-    st.w r10, 124[sp]
     stsr 16, r10, 0
     st.w r10, 128[sp]
     stsr 17, r10, 0
     st.w r10, 132[sp]
     stsr 20, r10, 0
     st.w r10, 136[sp]
+    ; The final frame word selects sleep dispatch or timer tick processing.
     mov sp, r6
+    ld.w 140[sp], r10
+    cmp 0, r10
+    be .L.tick
+    jarl32 _KernelSchedule, lp
+    br .L.switch
+.L.tick:
     jarl32 _KernelTick, lp
+.L.switch:
     mov r10, sp
 
 .L.restore:

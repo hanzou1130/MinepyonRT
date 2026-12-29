@@ -1,32 +1,23 @@
-# RTOS850 kernel
+# RTOS850 カーネル
 
-This is a small, shared-address-space scheduler, not a QNX implementation.
-It does not provide QNX APIs, processes, memory protection or message passing.
+これは、共有アドレス空間を使用する小規模スケジューラであり、QNXの実装ではない。
+QNX API、プロセス、メモリ保護、メッセージパッシングは提供しない。
 
-- Threads are registered before `KernelStart`; up to four threads have 2 KiB
-  stacks each, plus a separate idle thread.
-- Separate static thread control blocks are managed in a circular queue; no
-  dynamic memory allocation is required.
-- Lower numerical priorities run first. Ready threads at the same priority are
-  rotated by the OSTM0 tick. A higher-priority thread waking on a tick preempts
-  lower-priority threads.
-- `KernelSleep` is callable only from a running thread with interrupts enabled.
-  Its argument is 1 through `0x7fffffff` ticks; wakeup is tick-aligned.
-- Returning from a thread terminates it. The idle thread runs when no user thread is
-  ready. Threads must not call `Kernel_Init` or `Kernel_Create` after startup.
-- The timer uses OSTM0 and interrupt channel 84. Its 1 ms setting assumes
-  CPUCLK_L is 60 MHz, as in the reference OSTM driver. Verify this clock and
-  interrupt timing on the target. Register access and interrupt acknowledgement
-  are implemented by `src/MCAL/OSTM.c`; the kernel supplies the compare value.
-- The context switch is for integer code. Floating-point thread code, nested
-  interrupts and thread stack overflow detection are not supported. Other
-  interrupt handlers are not integrated with this scheduler.
+- スレッドは `KernelStart` の前に登録する。最大4スレッドに対して各2 KiBのスタックを割り当てる。アイドルスレッドは別に用意する。
+- 個別の静的スレッド制御ブロックを循環キューで管理する。動的メモリ割り当ては不要。
+- 数値が小さい優先度ほど先に実行する。`KERNEL_TIME_SLICE_MS` は、同優先度スレッドのタイムスライスを1 ms単位で制御する（既定値は1、有効範囲は1～`0xffffffff`）。優先度の高いスレッドが割り込みでウェイクアップした場合、割り込まれたスレッドの残りスライスを破棄せず、直ちにプリエンプトする。スリープ中のスレッドは、次にスケジュールされたときに新しいスライスを開始する。
+- `KernelSleep` は割り込みが有効な実行中スレッドからのみ呼び出せる。
+  引数は1～`0x7fffffff` ticksで、別のレディスレッドへ直ちに切り替え、ウェイクアップはティック境界に揃える。
+- スレッドから戻るとそのスレッドは終了する。レディ状態のユーザースレッドがない場合はアイドルスレッドを実行する。起動後のスレッドから `Kernel_Init` または `Kernel_Create` を呼び出してはならない。
+- タイマは OSTM0 と割り込みチャネル84を使用する。1 ms設定は、リファレンスOSTMドライバと同様に CPUCLK_L が60 MHzであることを前提とする。ターゲット上でクロックと割り込みタイミングを確認する。レジスタアクセスと割り込み応答は `src/MCAL/OSTM/OSTM.c` で実装し、カーネルは比較値を供給する。
+- `Kernel_GetTicks` はスケジューラティックのスナップショットを返す。ティックは `Kernel_Init` でリセットされ、タイマ開始後にカウントする。2^32ティック（1 msティックの場合は約49.7日）でラップする。
+- コンテキストスイッチは整数コード用である。浮動小数点スレッドコード、ネスト割り込み、スレッドスタックオーバーフロー検出には対応しない。その他の割り込みハンドラはこのスケジューラと統合しない。
 
-The LCD demo gives the display thread higher priority than two same-priority
-counter threads. The displayed hexadecimal counters should both increase as the
-counter threads take turns. The display thread sleeps between updates.
+LCDデモは、同優先度のカウンタスレッドを2つ使用する。各スレッドは、最大で200ティックに1回、自スレッドのラベルと16進数カウンタを更新する。ターントークンにより、カーソル位置指定を含むLCD操作を直列化し、割り込みを無効化しない。両スレッドは常に動作させること。追加のLCD書き込み元は互換性のある同期方式を使用する。シリアルスレッドは優先度が高い。
 
-The scheduler selection has host-side tests in `tests/kernel_scheduler_test.c`.
-The OSTM register sequence and timeout paths have simulated-register tests in
-`tests/ostm_test.c`. These tests do not exercise RH850 context switching,
-actual timer hardware or the LCD.
+`Kernel/Debug` は、`src/VDI` にあるVDIデバイスインタフェースで初期化した `Debug` オブジェクトを介してテキストを送信する。デモはRLIN30デバイスを使用し、テストメッセージ `MinepyonRT 00000000ms` をCRLF付きで送信し、送信ごとに1ティック（標準では1 ms）待機する。送信処理やスケジューリングの遅延により、この間隔は長くなる場合がある。8桁はカレンダー時刻ではなく、スケジューラの経過ミリ秒である。
+表示は100,000,000ティックごと、およびティックカウンタがラップする場合にリセットされる。
+デバイスとインタフェースはデバッグオブジェクトよりも寿命を長く保つ必要がある。各デバイスには書き込み元を1つだけ割り当てる。送信エラーは呼び出し元へ返す。
+
+スケジューラ選択のホスト側テストは `tests/kernel_scheduler_test.c` にある。
+OSTMレジスタシーケンスとタイムアウト経路のシミュレートレジスタテストは `tests/ostm_test.c` にある。これらのテストでは、RH850コンテキストスイッチ、実タイマハードウェア、LCDは検証しない。

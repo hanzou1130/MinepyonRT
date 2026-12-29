@@ -1,5 +1,6 @@
 #include <assert.h>
 #include "type.h"
+#include "OSTM.h"
 
 static volatile uint32 testCmp;
 static volatile uint16 testEic;
@@ -9,7 +10,37 @@ static volatile uint8 testTt;
 static volatile uint8 testCtl;
 static uint8 stopTimeout;
 static uint8 startTimeout;
+static uint32 failCount;
 
+/*-------------------------------------------------------------------------------------------------
+    KernelFail
+-------------------------------------------------------------------------------------------------*/
+void KernelFail( void )
+{
+    failCount ++;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TestCommonRegisters
+-------------------------------------------------------------------------------------------------*/
+static void TestCommonRegisters( void )
+{
+    uint8 bytes[ 2 ] = { 0U, 0U };
+    uint16 half = 0U;
+    uint32 word = 0U;
+    uintptr address = ( uintptr )bytes;
+
+    REG8( address++ ) = 0xA5U;
+    REG16( ( uintptr )&half ) = 0xA55AU;
+    REG32( ( uintptr )&word ) = 0xA55A1234UL;
+    assert( address == ( uintptr )bytes + 1U && bytes[ 0 ] == 0xA5U && bytes[ 1 ] == 0U );
+    assert( REG16( ( uintptr )&half ) == 0xA55AU );
+    assert( REG32( ( uintptr )&word ) == 0xA55A1234UL );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TestReg8
+-------------------------------------------------------------------------------------------------*/
 static volatile uint8 * TestReg8( uint32 address )
 {
     switch ( address )
@@ -25,23 +56,35 @@ static volatile uint8 * TestReg8( uint32 address )
     }
 }
 
+/*-------------------------------------------------------------------------------------------------
+    TestReg16
+-------------------------------------------------------------------------------------------------*/
 static volatile uint16 * TestReg16( uint32 address )
 {
     assert( address == 0xFFFFB0A8UL );
     return & testEic;
 }
 
+/*-------------------------------------------------------------------------------------------------
+    TestReg32
+-------------------------------------------------------------------------------------------------*/
 static volatile uint32 * TestReg32( uint32 address )
 {
     assert( address == 0xFFD70000UL );
     return & testCmp;
 }
 
-#define OSTM_REG8( address ) ( * TestReg8( address ) )
-#define OSTM_REG16( address ) ( * TestReg16( address ) )
-#define OSTM_REG32( address ) ( * TestReg32( address ) )
-#include "../src/MCAL/OSTM.c"
+#undef REG8
+#undef REG16
+#undef REG32
+#define REG8( address ) ( * TestReg8( address ) )
+#define REG16( address ) ( * TestReg16( address ) )
+#define REG32( address ) ( * TestReg32( address ) )
+#include "../src/MCAL/OSTM/OSTM.c"
 
+/*-------------------------------------------------------------------------------------------------
+    ResetRegisters
+-------------------------------------------------------------------------------------------------*/
 static void ResetRegisters( void )
 {
     testCmp = 0U;
@@ -54,8 +97,12 @@ static void ResetRegisters( void )
     startTimeout = 0U;
 }
 
+/*-------------------------------------------------------------------------------------------------
+    main
+-------------------------------------------------------------------------------------------------*/
 int main( void )
 {
+    TestCommonRegisters( );
     ResetRegisters( );
     assert( OSTM0_Start( 59999UL ) == OSTM_RESULT_OK );
     assert( testTt == 1U && testTs == 1U );
@@ -76,5 +123,6 @@ int main( void )
     assert( OSTM0_Start( 123U ) == OSTM_RESULT_TIMEOUT );
     assert( testTt == 1U && testTs == 1U );
     assert( testCmp == 123U && testEic == 0x00C1U );
+    assert( failCount == 2U );
     return 0;
 }

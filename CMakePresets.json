@@ -1,0 +1,48 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "firmware",
+      "displayName": "RH850 firmware",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build",
+      "toolchainFile": "${sourceDir}/cmake/cross.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "CMAKE_MAKE_PROGRAM": "$env{USERPROFILE}/.renesas/platform/ninja-build/ninja.exe"
+      }
+    },
+    {
+      "name": "host-tests",
+      "displayName": "Host tests",
+      "generator": "Visual Studio 18 2026",
+      "binaryDir": "${sourceDir}/build/host-tests",
+      "cacheVariables": {
+        "MINEPYONRT_BUILD_HOST_TESTS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "firmware",
+      "configurePreset": "firmware",
+      "configuration": "Debug"
+    },
+    {
+      "name": "host-tests",
+      "configurePreset": "host-tests",
+      "configuration": "Debug"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "host-tests",
+      "configurePreset": "host-tests",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}
