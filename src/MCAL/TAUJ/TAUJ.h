@@ -22,7 +22,8 @@ typedef enum
 /*-------------------------------------------------------------------------------------------------
     TAUJ
 -------------------------------------------------------------------------------------------------*/
-/* One object owns TAUJ0 channel 3; initialized objects must not be copied. */
+/* Object pointers must be valid. One object owns TAUJ0 channel 3;
+   initialized objects must not be copied. */
 typedef struct
 {
     uint32 baseAddress;

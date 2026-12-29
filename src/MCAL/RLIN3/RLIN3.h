@@ -53,11 +53,13 @@ typedef struct RLIN3
 /*-------------------------------------------------------------------------------------------------
     RLIN3_API
 -------------------------------------------------------------------------------------------------*/
+/* Object pointers must be valid. */
 void    RLIN3_Constructor   ( RLIN3 * this, uint8 unit );
 /* Thread context only. Stop waits for transmission to finish. A pending
    receive remains waiting; incomplete data, framing errors during resync, and
    the first line after resume are discarded. Transmits while stopped are errors. */
 uint32  RLIN3_Stop          ( RLIN3 * this );
 uint32  RLIN3_Resume        ( RLIN3 * this );
+uint32  RLIN3_PrepareDeepstop( RLIN3 * this );
 
 #endif

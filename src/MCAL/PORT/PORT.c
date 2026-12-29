@@ -29,12 +29,6 @@
 #define PORT_PPCMD      0x4C00UL
 
 /*-------------------------------------------------------------------------------------------------
-    extern
--------------------------------------------------------------------------------------------------*/
-extern uint32   Kernel_ArchLock  ( void );
-extern void     Kernel_ArchUnlock( uint32 psw );
-
-/*-------------------------------------------------------------------------------------------------
     Object
 -------------------------------------------------------------------------------------------------*/
 static PORT ports[ 12 ][ PORT_PIN_MAX ];
@@ -126,7 +120,7 @@ static uint16 PORT_PeripheralInputMask( uint8 channel )
 -------------------------------------------------------------------------------------------------*/
 static uint8 PORT_Valid( const PORT * this )
 {
-    return ( uint8 )( this != NULL && this->initialized != 0U &&
+    return ( uint8 )( this->initialized != 0U &&
         this->pin < PORT_PIN_MAX &&
         ( PORT_PinMask( this->channel ) & ( uint16 )( 1UL << this->pin ) ) != 0U );
 }
@@ -208,14 +202,11 @@ PORT * GetPORT( uint8 channel, uint8 pin )
 -------------------------------------------------------------------------------------------------*/
 void PORT_Constructor( PORT * this, uint8 channel, uint8 pin, uint8 dir )
 {
-    if ( this != NULL )
-    {
-        this->channel = channel;
-        this->pin = pin;
-        this->dir = dir;
-        this->initialized = ( uint8 )( dir <= PORT_INPUT && pin < PORT_PIN_MAX &&
-            ( PORT_PinMask( channel ) & ( uint16 )( 1UL << pin ) ) != 0U );
-    }
+    this->channel = channel;
+    this->pin = pin;
+    this->dir = dir;
+    this->initialized = ( uint8 )( dir <= PORT_INPUT && pin < PORT_PIN_MAX &&
+        ( PORT_PinMask( channel ) & ( uint16 )( 1UL << pin ) ) != 0U );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -391,7 +382,7 @@ PORT_Result PORT_Write( PORT * this, PORT_Level level )
 -------------------------------------------------------------------------------------------------*/
 PORT_Result PORT_Read( PORT * this, PORT_Level * level )
 {
-    if ( PORT_Valid( this ) == 0U || level == NULL )
+    if ( PORT_Valid( this ) == 0U )
     {
         return PORT_CheckResult( PORT_RESULT_INVALID );
     }

@@ -31,7 +31,7 @@ static uint32 VDI_CheckResult( uint32 result )
 -------------------------------------------------------------------------------------------------*/
 inline  uint32 VDI_Transmit( VDI * this, const char * text )
 {
-    if ( this == NULL || this->Transmit == NULL || text == NULL )
+    if ( this->Transmit == NULL )
     {
         return VDI_CheckResult( VDI_INVALID );
     }
@@ -43,7 +43,7 @@ inline  uint32 VDI_Transmit( VDI * this, const char * text )
 -------------------------------------------------------------------------------------------------*/
 inline  uint32 VDI_Receive( VDI * this, char * text, uint32 size )
 {
-    if ( this == NULL || this->Receive == NULL || text == NULL || size == 0U )
+    if ( this->Receive == NULL || size == 0U )
     {
         return VDI_CheckResult( VDI_INVALID );
     }

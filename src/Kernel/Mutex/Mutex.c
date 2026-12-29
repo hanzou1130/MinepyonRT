@@ -51,10 +51,6 @@ uint32 MutexLock( Mutex * mutex )
     TCB    *thread;
     uint32  psw;
 
-    if ( mutex == NULL )
-    {
-        return KERNEL_INVALID;
-    }
     psw = Kernel_ArchLock( );
     if ( Kernel_InternalRunning( ) == 0U )
     {
@@ -114,10 +110,6 @@ uint32 MutexUnlock( Mutex * mutex )
     Mutex ** owned;
     uint32 psw;
 
-    if ( mutex == NULL )
-    {
-        return KERNEL_INVALID;
-    }
     psw = Kernel_ArchLock( );
     if ( Kernel_InternalRunning( ) == 0U )
     {

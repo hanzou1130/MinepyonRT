@@ -84,11 +84,8 @@ static TAUJ_Result TAUJ_WriteClock( volatile uint32 * control, volatile uint32 *
 -------------------------------------------------------------------------------------------------*/
 void TAUJ_Constructor( TAUJ * this )
 {
-    if ( this != NULL )
-    {
-        this->baseAddress = TAUJ0_BASE;
-        this->initialized = 0U;
-    }
+    this->baseAddress = TAUJ0_BASE;
+    this->initialized = 0U;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -99,7 +96,7 @@ TAUJ_Result TAUJ_Initialize( TAUJ * this, uint64 periodMs )
     TAUJ_Result result;
     uint32 base;
 
-    if ( ( this == NULL ) || ( this->baseAddress != TAUJ0_BASE ) ||
+    if ( ( this->baseAddress != TAUJ0_BASE ) ||
          ( periodMs == 0ULL ) || ( periodMs > ( 0x100000000ULL / TAUJ_TICKS_PER_MS ) ) )
     {
         return TAUJ_CheckResult( TAUJ_RESULT_INVALID );
@@ -146,7 +143,7 @@ TAUJ_Result TAUJ_Start( TAUJ * this )
     uint32 base;
     uint32 wait;
 
-    if ( ( this == NULL ) || ( this->baseAddress != TAUJ0_BASE ) )
+    if ( this->baseAddress != TAUJ0_BASE )
     {
         return TAUJ_CheckResult( TAUJ_RESULT_INVALID );
     }
@@ -180,7 +177,7 @@ TAUJ_Result TAUJ_Stop( TAUJ * this )
     uint32 base;
     uint32 wait;
 
-    if ( ( this == NULL ) || ( this->baseAddress != TAUJ0_BASE ) )
+    if ( this->baseAddress != TAUJ0_BASE )
     {
         return TAUJ_CheckResult( TAUJ_RESULT_INVALID );
     }
@@ -196,6 +193,7 @@ TAUJ_Result TAUJ_Stop( TAUJ * this )
     {
         if ( ( TAUJ0_TE & TAUJ_CHANNEL_MASK ) == 0U )
         {
+            TAUJ0_EIC3 = ( uint16 )( ( TAUJ0_EIC3 | 0x0080U ) & ~0x1000U );
             return TAUJ_RESULT_OK;
         }
     }

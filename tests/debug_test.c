@@ -44,9 +44,6 @@ int main( void )
     VDI invalid = { NULL, NULL };
 
     assert( Debug_Transmit( &debug, "test" ) == VDI_NOT_INITIALIZED );
-    assert( Debug_Transmit( NULL, "test" ) == VDI_INVALID );
-    assert( Debug_Transmit( &debug, NULL ) == VDI_INVALID );
-    Debug_Constructor( NULL, &device );
     Debug_Constructor( &debug, NULL );
     assert( debug.device == NULL );
     Debug_Constructor( &debug, &invalid );

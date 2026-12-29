@@ -6,6 +6,7 @@
 #include "ICU.h"
 #include "Kernel.h"
 #include "Mutex.h"
+#include "PORT.h"
 #include "RLIN3.h"
 #include "VDI.h"
 
@@ -43,26 +44,10 @@
 #define RLIN3_RX_CHANNEL         35U
 #define RLIN3_STATUS_CHANNEL     36U
 
-#define PORT_BASE                0xFFC10000UL
-#define PORT_PPCMD_UNLOCK        0x000000A5UL
-#define PORT_NO                  0U
-#define PORT_PIN_TX              2U
-#define PORT_PIN_RX              3U
-#define PORT_PIN_MASK            ( ( 1U << PORT_PIN_TX ) | ( 1U << PORT_PIN_RX ) )
-#define PORT_PIN_TX_MASK         ( 1U << PORT_PIN_TX )
-#define PORT_PIN_RX_MASK         ( 1U << PORT_PIN_RX )
-#define PORT_ADDRESS( offset )   ( PORT_BASE + ( offset ) + PORT_NO * 4UL )
-#define PORT_PM                  REG16( PORT_ADDRESS( 0x0300UL ) )
-#define PORT_PMC                 REG16( PORT_ADDRESS( 0x0400UL ) )
-#define PORT_PFC                 REG16( PORT_ADDRESS( 0x0500UL ) )
-#define PORT_PFCE                REG16( PORT_ADDRESS( 0x0600UL ) )
-#define PORT_PFCAE               REG16( PORT_ADDRESS( 0x0A00UL ) )
-#define PORT_PIBC                REG16( PORT_ADDRESS( 0x4000UL ) )
-#define PORT_PBDC                REG16( PORT_ADDRESS( 0x4100UL ) )
-#define PORT_PIPC                REG16( PORT_ADDRESS( 0x4200UL ) )
-#ifndef PORT_PPCMD
-#define PORT_PPCMD               REG32( PORT_ADDRESS( 0x4C00UL ) )
-#endif
+#define RLIN3_PORT               0U
+#define RLIN3_PIN_TX             2U
+#define RLIN3_PIN_RX             3U
+#define RLIN3_PORT_FUNCTION      2U
 
 /*-------------------------------------------------------------------------------------------------
     object
@@ -173,10 +158,11 @@ static void RLIN3_StartTransmitByte( RLIN3 * this )
 /*-------------------------------------------------------------------------------------------------
     RLIN3_TransmitInterrupt
 -------------------------------------------------------------------------------------------------*/
-static void RLIN3_TransmitInterrupt( void )
+static void RLIN3_TransmitInterrupt( void * context )
 {
     RLIN3 * device = transmitDevice;
 
+    ( void )context;
     if ( device == NULL )
     {
         KernelFail( );
@@ -208,12 +194,13 @@ static void RLIN3_TransmitInterrupt( void )
 /*-------------------------------------------------------------------------------------------------
     RLIN3_ReceiveInterrupt
 -------------------------------------------------------------------------------------------------*/
-static void RLIN3_ReceiveInterrupt( void )
+static void RLIN3_ReceiveInterrupt( void * context )
 {
     RLIN3 * device = receiveDevice;
     uint8 byte = * RLIN3_Reg8( device, RLIN3_REG_LURDR );
     uint8 errors = * RLIN3_Reg8( device, RLIN3_REG_LEST ) & RLIN3_RX_ERRORS;
 
+    ( void )context;
     if ( errors != 0U )
     {
         * RLIN3_Reg8( device, RLIN3_REG_LEST ) = 0U;
@@ -236,11 +223,12 @@ static void RLIN3_ReceiveInterrupt( void )
 /*-------------------------------------------------------------------------------------------------
     RLIN3_StatusInterrupt
 -------------------------------------------------------------------------------------------------*/
-static void RLIN3_StatusInterrupt( void )
+static void RLIN3_StatusInterrupt( void * context )
 {
     RLIN3 * device = receiveDevice;
     uint8 errors = * RLIN3_Reg8( device, RLIN3_REG_LEST ) & RLIN3_RX_ERRORS;
 
+    ( void )context;
     if ( errors != 0U )
     {
         uint8 byte = * RLIN3_Reg8( device, RLIN3_REG_LURDR );
@@ -259,17 +247,6 @@ static void RLIN3_StatusInterrupt( void )
             KernelFail( );
         }
     }
-}
-
-/*-------------------------------------------------------------------------------------------------
-    Port_Write
--------------------------------------------------------------------------------------------------*/
-static void Port_Write( volatile uint16 * reg, uint16 value )
-{
-    PORT_PPCMD = PORT_PPCMD_UNLOCK;
-    * reg = value;
-    * reg = ( uint16 )~value;
-    * reg = value;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -300,26 +277,54 @@ static uint32 RLIN3_WaitForMode( RLIN3 * this, uint8 resetMode )
 /*-------------------------------------------------------------------------------------------------
     RLIN3_SetupPins
 -------------------------------------------------------------------------------------------------*/
-static void RLIN3_SetupPins( void )
+static PORT_Result RLIN3_SetupPins( void )
 {
-    uint16 value;
+    PORT tx;
+    PORT rx;
 
-    Port_Write( & PORT_PMC, ( uint16 )( PORT_PMC & ~PORT_PIN_MASK ) );
-    Port_Write( & PORT_PIPC, ( uint16 )( PORT_PIPC & ~PORT_PIN_MASK ) );
-    Port_Write( & PORT_PBDC, ( uint16 )( PORT_PBDC & ~PORT_PIN_MASK ) );
+    PORT_Constructor( &tx, RLIN3_PORT, RLIN3_PIN_TX, PORT_OUTPUT );
+    PORT_Constructor( &rx, RLIN3_PORT, RLIN3_PIN_RX, PORT_INPUT );
+    if ( PORT_SetMode( &tx, PORT_MODE_GPIO ) != PORT_RESULT_OK ||
+         PORT_SetMode( &rx, PORT_MODE_GPIO ) != PORT_RESULT_OK ||
+         PORT_SetPeripheralInput( &tx, 0U ) != PORT_RESULT_OK ||
+         PORT_SetPeripheralInput( &rx, 0U ) != PORT_RESULT_OK ||
+         PORT_SetBidirection( &tx, 0U ) != PORT_RESULT_OK ||
+         PORT_SetBidirection( &rx, 0U ) != PORT_RESULT_OK ||
+         PORT_SetFunction( &tx, RLIN3_PORT_FUNCTION ) != PORT_RESULT_OK ||
+         PORT_SetFunction( &rx, RLIN3_PORT_FUNCTION ) != PORT_RESULT_OK ||
+         PORT_SetDirection( &tx, PORT_OUTPUT ) != PORT_RESULT_OK ||
+         PORT_SetDirection( &rx, PORT_INPUT ) != PORT_RESULT_OK ||
+         PORT_SetInputBuffer( &rx, 1U ) != PORT_RESULT_OK ||
+         PORT_SetMode( &tx, PORT_MODE_PERIPHERAL ) != PORT_RESULT_OK ||
+         PORT_SetMode( &rx, PORT_MODE_PERIPHERAL ) != PORT_RESULT_OK )
+    {
+        return PORT_RESULT_ERROR;
+    }
+    return PORT_RESULT_OK;
+}
 
-    /* RLIN30TX and RLIN30RX are the second alternate function. */
-    value = ( uint16 )( PORT_PFC | PORT_PIN_MASK );
-    Port_Write( & PORT_PFC, value );
-    value = ( uint16 )( PORT_PFCE & ~PORT_PIN_MASK );
-    Port_Write( & PORT_PFCE, value );
-    value = ( uint16 )( PORT_PFCAE & ~PORT_PIN_MASK );
-    Port_Write( & PORT_PFCAE, value );
+/*-------------------------------------------------------------------------------------------------
+    RLIN3_PrepareDeepstop
+-------------------------------------------------------------------------------------------------*/
+uint32 RLIN3_PrepareDeepstop( RLIN3 *this )
+{
+    PORT tx;
+    PORT rx;
 
-    value = ( uint16 )( ( PORT_PM | PORT_PIN_RX_MASK ) & ~PORT_PIN_TX_MASK );
-    Port_Write( & PORT_PM, value );
-    Port_Write( & PORT_PIBC, ( uint16 )( PORT_PIBC | PORT_PIN_RX_MASK ) );
-    Port_Write( & PORT_PMC, ( uint16 )( PORT_PMC | PORT_PIN_MASK ) );
+    if ( this->stopped == 0U )
+    {
+        return RLIN3_CheckResult( VDI_INVALID );
+    }
+    PORT_Constructor( &tx, RLIN3_PORT, RLIN3_PIN_TX, PORT_OUTPUT );
+    PORT_Constructor( &rx, RLIN3_PORT, RLIN3_PIN_RX, PORT_INPUT );
+    if ( PORT_Write( &tx, PORT_LEVEL_HIGH ) != PORT_RESULT_OK ||
+         PORT_SetMode( &tx, PORT_MODE_GPIO ) != PORT_RESULT_OK ||
+         PORT_SetDirection( &rx, PORT_INPUT ) != PORT_RESULT_OK ||
+         PORT_SetMode( &rx, PORT_MODE_GPIO ) != PORT_RESULT_OK )
+    {
+        return RLIN3_CheckResult( VDI_INVALID );
+    }
+    return VDI_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -329,7 +334,10 @@ static uint32 RLIN3_Initialize( RLIN3 * this )
 {
     uint32 result;
 
-    RLIN3_SetupPins( );
+    if ( RLIN3_SetupPins( ) != PORT_RESULT_OK )
+    {
+        return VDI_INVALID;
+    }
 
     * RLIN3_Reg8( this, RLIN3_REG_LCUC ) = 0U;
     result = RLIN3_WaitForMode( this, 1U );
@@ -354,9 +362,9 @@ static uint32 RLIN3_Initialize( RLIN3 * this )
     }
 
     receiveDevice = this;
-    if ( ICU_SetCallback( RLIN3_TX_CHANNEL, RLIN3_TransmitInterrupt ) != ICU_RESULT_OK ||
-         ICU_SetCallback( RLIN3_RX_CHANNEL, RLIN3_ReceiveInterrupt ) != ICU_RESULT_OK ||
-         ICU_SetCallback( RLIN3_STATUS_CHANNEL, RLIN3_StatusInterrupt ) != ICU_RESULT_OK ||
+    if ( ICU_SetCallback( RLIN3_TX_CHANNEL, RLIN3_TransmitInterrupt, this ) != ICU_RESULT_OK ||
+         ICU_SetCallback( RLIN3_RX_CHANNEL, RLIN3_ReceiveInterrupt, this ) != ICU_RESULT_OK ||
+         ICU_SetCallback( RLIN3_STATUS_CHANNEL, RLIN3_StatusInterrupt, this ) != ICU_RESULT_OK ||
          ICU_ClrRF( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK ||
          ICU_ClrRF( RLIN3_RX_CHANNEL ) != ICU_RESULT_OK ||
          ICU_ClrRF( RLIN3_STATUS_CHANNEL ) != ICU_RESULT_OK ||
@@ -386,7 +394,7 @@ uint32 RLIN3_Stop( RLIN3 * this )
     uint32 result = VDI_OK;
     uint32 count;
 
-    if ( this == NULL || Kernel_IsThreadContext( ) == 0U )
+    if ( Kernel_IsThreadContext( ) == 0U )
     {
         return RLIN3_CheckResult( VDI_INVALID );
     }
@@ -424,6 +432,13 @@ uint32 RLIN3_Stop( RLIN3 * this )
             {
                 * RLIN3_Reg8( this, RLIN3_REG_LCUC ) = 0U;
                 result = RLIN3_WaitForMode( this, 1U );
+                if ( result == VDI_OK &&
+                     ( ICU_ClrRF( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK ||
+                       ICU_ClrRF( RLIN3_RX_CHANNEL ) != ICU_RESULT_OK ||
+                       ICU_ClrRF( RLIN3_STATUS_CHANNEL ) != ICU_RESULT_OK ) )
+                {
+                    result = VDI_INVALID;
+                }
                 if ( result == VDI_OK )
                 {
                     this->rxStopDiscardTo = this->rxWrite;
@@ -453,7 +468,7 @@ uint32 RLIN3_Resume( RLIN3 * this )
     uint32 psw;
     uint32 result = VDI_OK;
 
-    if ( this == NULL || Kernel_IsThreadContext( ) == 0U )
+    if ( Kernel_IsThreadContext( ) == 0U )
     {
         return RLIN3_CheckResult( VDI_INVALID );
     }
@@ -470,6 +485,10 @@ uint32 RLIN3_Resume( RLIN3 * this )
     {
         * RLIN3_Reg8( this, RLIN3_REG_LCUC ) = 1U;
         result = RLIN3_WaitForMode( this, 0U );
+        if ( result == VDI_OK && RLIN3_SetupPins( ) != PORT_RESULT_OK )
+        {
+            result = VDI_INVALID;
+        }
         if ( result == VDI_OK )
         {
             if ( ICU_ClrRF( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK ||
@@ -507,7 +526,7 @@ static uint32 RLIN3_TransmitUnlocked( VDI * this, const char * text )
     uint32 waitResult;
     uint32 psw;
 
-    if ( ( this == NULL ) || ( text == NULL ) || ( this->context == NULL ) )
+    if ( this->context == NULL )
     {
         return RLIN3_CheckResult( VDI_INVALID );
     }
@@ -625,7 +644,7 @@ static uint32 RLIN3_Receive( VDI *this, char *text, uint32 size )
     uint32  errorGeneration;
     uint32  psw;
 
-    if ( this == NULL || this->context == NULL || text == NULL || size == 0U )
+    if ( this->context == NULL || size == 0U )
     {
         return RLIN3_CheckResult( VDI_INVALID );
     }
@@ -730,12 +749,6 @@ static uint32 RLIN3_Receive( VDI *this, char *text, uint32 size )
 void RLIN3_Constructor( RLIN3 * this, uint8 unit )
 {
     uint32 result;
-
-    if ( this == NULL )
-    {
-        KernelFail( );
-        return;
-    }
 
     this->vdi.Transmit  = RLIN3_Transmit;
     this->vdi.Receive   = RLIN3_Receive;

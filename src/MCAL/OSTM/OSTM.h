@@ -16,6 +16,7 @@ typedef enum
 } OSTM_Result;
 
 OSTM_Result OSTM0_Start(uint32 compare);
+OSTM_Result OSTM0_Stop(void);
 void OSTM0_ClearInterrupt(void);
 
 #endif

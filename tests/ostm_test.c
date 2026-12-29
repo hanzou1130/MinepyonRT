@@ -113,6 +113,15 @@ int main( void )
     assert( testEic == 0x00C1U );
 
     ResetRegisters( );
+    assert( OSTM0_Stop( ) == OSTM_RESULT_OK );
+    assert( testTt == 1U && testTs == 0U && testEic == 0x0081U );
+
+    ResetRegisters( );
+    stopTimeout = 1U;
+    assert( OSTM0_Stop( ) == OSTM_RESULT_TIMEOUT );
+    assert( testTt == 1U && ( testEic & 0x0080U ) != 0U );
+
+    ResetRegisters( );
     stopTimeout = 1U;
     assert( OSTM0_Start( 123U ) == OSTM_RESULT_TIMEOUT );
     assert( testTt == 1U && testTs == 0U );
@@ -123,6 +132,6 @@ int main( void )
     assert( OSTM0_Start( 123U ) == OSTM_RESULT_TIMEOUT );
     assert( testTt == 1U && testTs == 1U );
     assert( testCmp == 123U && testEic == 0x00C1U );
-    assert( failCount == 2U );
+    assert( failCount == 3U );
     return 0;
 }

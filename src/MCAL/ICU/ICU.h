@@ -15,7 +15,7 @@
 /*-------------------------------------------------------------------------------------------------
     ICU_Callback
 -------------------------------------------------------------------------------------------------*/
-typedef void ( * ICU_Callback )( void );
+typedef void ( * ICU_Callback )( void * context );
 
 /*-------------------------------------------------------------------------------------------------
     ICU_Result
@@ -46,12 +46,17 @@ typedef enum
    block, use floating point, or enable nested interrupts. */
 
 void        ICU_Constructor        ( void );
-ICU_Result  ICU_SetCallback        ( uint16 channel, ICU_Callback callback );
+/* context is passed unchanged to the callback and must outlive the registration. */
+ICU_Result  ICU_SetCallback        ( uint16 channel, ICU_Callback callback, void * context );
+/* Returns the registered context, or null for an unregistered or unavailable channel. */
+void *      ICU_GetContext         ( uint16 channel );
 ICU_Result  ICU_Enable             ( uint16 channel );
 ICU_Result  ICU_Disable            ( uint16 channel );
 ICU_Result  ICU_ClrRF              ( uint16 channel );
 ICU_Result  ICU_SetRF              ( uint16 channel );
+ICU_Result  ICU_GetRF              ( uint16 channel, uint8 *pending );
 ICU_Result  ICU_SetExternalSense   ( uint8 channel, ICU_ExternalSense sense );
+/* The output pointer must be valid. */
 ICU_Result  ICU_GetExternalSenseRaw( uint8 channel, uint8 * value );
 void        ICU_Handler            ( uint16 channel );
 

@@ -9,11 +9,20 @@
 #include "TAUJ.h"
 #include "../src/Kernel/Kernel.c"
 
+static Kernel_Event constructorEvent;
+
 #define currentThread ExeThread
 #define Kernel_RemoveCurrentThread Kernel_RemoveExeThread
 
 static uint32 taujStarts;
 static uint32 taujStops;
+
+/*-------------------------------------------------------------------------------------------------
+    MCAL_Constructor
+-------------------------------------------------------------------------------------------------*/
+void MCAL_Constructor( void )
+{
+}
 
 /*-------------------------------------------------------------------------------------------------
     LED17_Initialize
@@ -125,7 +134,7 @@ int main( void )
     uint32 frame;
     uint32 i;
 
-    Kernel_Init( );
+    Kernel_Constructor( & constructorEvent );
     assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
     assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
     assert( Kernel_Create( TestThread, 0U ) == KERNEL_OK );
@@ -166,7 +175,7 @@ int main( void )
     KernelTick( &frame );
     assert( threads[ 0 ].state == THREAD_READY && threads[ 0 ].sliceRemaining == 3U );
 
-    Kernel_Init( );
+    Kernel_Constructor( & constructorEvent );
     assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
     assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
     assert( Kernel_Create( TestThread, 0U ) == KERNEL_OK );
@@ -183,7 +192,7 @@ int main( void )
     }
     assert( ExeThread == &threads[ 2 ] && tickCount == 9U );
 
-    Kernel_Init( );
+    Kernel_Constructor( & constructorEvent );
     taujStarts = 0U;
     taujStops = 0U;
     assert( Kernel_Create( TestThread, 0U ) == KERNEL_OK );

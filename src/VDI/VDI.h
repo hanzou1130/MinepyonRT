@@ -44,6 +44,7 @@ struct VDI
 /*-------------------------------------------------------------------------------------------------
     VDI_API
 -------------------------------------------------------------------------------------------------*/
+/* Object and text pointers must be valid. */
 uint32 VDI_Transmit ( VDI *this , const char * text );
 uint32 VDI_Receive  ( VDI *this ,       char * text , uint32 size );
 

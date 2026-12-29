@@ -49,6 +49,27 @@ OSTM_Result OSTM0_Start( uint32 compare )
 }
 
 /*-------------------------------------------------------------------------------------------------
+    OSTM0_Stop
+-------------------------------------------------------------------------------------------------*/
+OSTM_Result OSTM0_Stop( void )
+{
+    uint32 wait;
+
+    OSTM_EIC = ( uint16 )( OSTM_EIC | 0x0080U );
+    OSTM_TT = 1U;
+    for ( wait = 0U; ( OSTM_TE & 1U ) != 0U; wait++ )
+    {
+        if ( wait >= TIMER_WAIT_LIMIT )
+        {
+            KernelFail( );
+            return OSTM_RESULT_TIMEOUT;
+        }
+    }
+    OSTM0_ClearInterrupt( );
+    return OSTM_RESULT_OK;
+}
+
+/*-------------------------------------------------------------------------------------------------
     OSTM0_ClearInterrupt
 -------------------------------------------------------------------------------------------------*/
 void OSTM0_ClearInterrupt( void )

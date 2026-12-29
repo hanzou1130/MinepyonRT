@@ -11,6 +11,9 @@
 -------------------------------------------------------------------------------------------------*/
 #include    <stddef.h>
 #include    "type.h"
+#include    "MCAL.h"
+#include    "CGC.h"
+#include    "STBC.h"
 #include    "Kernel.h"
 #include    "Kernel_Internal.h"
 #include    "LED17.h"
@@ -18,6 +21,7 @@
 #include    "RIIC.h"
 #include    "RLIN3.h"
 #include    "TAUJ.h"
+#include    "VDI.h"
 
 /*-------------------------------------------------------------------------------------------------
     define
@@ -294,14 +298,15 @@ static void Kernel_RemoveExeThread( void )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    Kernel_Init
+    Kernel_Constructor
 -------------------------------------------------------------------------------------------------*/
-void Kernel_Init( void )
+void Kernel_Constructor( Kernel_Event * event )
 {
     uint8 priority;
 
+    //  Thread
     threadCount     = 0U;
-    ExeThread   = NULL;
+    ExeThread       = NULL;
     tickCount       = 0U;
     running         = 0U;
     ledTimerActive  = 0U;
@@ -310,16 +315,20 @@ void Kernel_Init( void )
         RdyQueue[ priority ].head = NULL;
         RdyQueue[ priority ].tail = NULL;
     }
+    Kernel_EventInit( event );
+
+    //  MCAL
+    MCAL_Constructor( );
 }
 
 /*-------------------------------------------------------------------------------------------------
-    Kernel_Create
+    Kernel_CreateThread
 -------------------------------------------------------------------------------------------------*/
-uint32 Kernel_Create( Kernel_Thread entry, uint8 priority )
+static uint32 Kernel_CreateThread( Kernel_Thread entry, uint8 priority, uint8 deferred )
 {
     TCB * thread;
 
-    if ( ( entry == NULL ) || ( priority >= KERNEL_PRIORITY_LEVELS ) || ( running != 0U ) )
+    if ( ( priority >= KERNEL_PRIORITY_LEVELS ) || ( running != 0U ) )
     {
         return KERNEL_INVALID;
     }
@@ -329,10 +338,34 @@ uint32 Kernel_Create( Kernel_Thread entry, uint8 priority )
     }
     thread = &threads[ threadCount ];
     Kernel_SetupThread  ( thread , threadCount , entry , priority );
-    Kernel_PushThread   ( thread );
+    if ( deferred != 0U )
+    {
+        thread->state = THREAD_WAITING_STARTUP;
+        thread->next = NULL;
+    }
+    else
+    {
+        Kernel_PushThread( thread );
+    }
     threadCount++;
 
     return KERNEL_OK;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Kernel_Create
+-------------------------------------------------------------------------------------------------*/
+uint32 Kernel_Create( Kernel_Thread entry, uint8 priority )
+{
+    return Kernel_CreateThread( entry, priority, 0U );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Kernel_CreateDeferred
+-------------------------------------------------------------------------------------------------*/
+uint32 Kernel_CreateDeferred( Kernel_Thread entry, uint8 priority )
+{
+    return Kernel_CreateThread( entry, priority, 1U );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -352,6 +385,40 @@ TCB * Kernel_Dispatcher( void )
         }
     }
     return next;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Kernel_ReleaseDeferred
+-------------------------------------------------------------------------------------------------*/
+uint32 Kernel_ReleaseDeferred( void )
+{
+    uint32 psw;
+    uint8 i;
+
+    psw = Kernel_ArchLock( );
+    if ( running == 0U || ExeThread == NULL || ExeThread == & idleThread ||
+         ( psw & 0x20U ) != 0U )
+    {
+        Kernel_ArchUnlock( psw );
+        return KERNEL_INVALID;
+    }
+    for ( i = 0U; i < threadCount; i ++ )
+    {
+        if ( threads[ i ].state == THREAD_WAITING_STARTUP )
+        {
+            threads[ i ].state = THREAD_READY;
+            Kernel_PushThread( & threads[ i ] );
+        }
+    }
+    if ( Kernel_Dispatcher( ) != ExeThread )
+    {
+        Kernel_Yield( psw );
+    }
+    else
+    {
+        Kernel_ArchUnlock( psw );
+    }
+    return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -375,7 +442,8 @@ uint32 KernelStart( void )
 {
     uint32 psw;
 
-    if ( ( threadCount == 0U ) || ( running != 0U ) || ( bootThread.ownedMutexes != NULL ) )
+    if ( ( threadCount == 0U ) || ( running != 0U ) ||
+         ( bootThread.ownedMutexes != NULL ) || ( Kernel_Dispatcher( ) == & idleThread ) )
     {
         return KERNEL_INVALID;
     }
@@ -392,6 +460,7 @@ uint32 KernelStart( void )
         Kernel_ArchUnlock( psw );
         return KERNEL_LED_ERROR;
     }
+    STBC_Wakeup( );
     if ( TAUJ_Start( & ledTimer ) != TAUJ_RESULT_OK )
     {
         TAUJ_Stop( & ledTimer );
@@ -441,23 +510,80 @@ uint32 Kernel_Wait( uint32 ticks )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    Kernel_Sleep
+    Kernel_Deepstop
 -------------------------------------------------------------------------------------------------*/
-void    Kernel_Sleep( struct RLIN3 *serial )
+void Kernel_Deepstop( struct RLIN3 *serial, struct RIIC *riic )
 {
-    RIIC0_Stop  ( );
-    RLIN3_Stop  ( serial );
-    Kernel_StopLedTimer( );
+    uint32 psw;
+
+    psw = Kernel_ArchLock( );
+    if ( STBC_DeepstopPending( ) != 0U )
+    {
+        STBC_DisarmDeepstop( );
+        Kernel_ArchUnlock( psw );
+        return;
+    }
+    Kernel_ArchUnlock( psw );
+    if ( RIIC_Stop( riic ) != RIIC_RESULT_OK )
+    {
+        KernelFail( );
+    }
+    if ( RLIN3_Stop( serial ) != VDI_OK )
+    {
+        KernelFail( );
+    }
+    if ( RLIN3_PrepareDeepstop( serial ) != VDI_OK )
+    {
+        KernelFail( );
+    }
+    if ( Kernel_StopLedTimer( ) != KERNEL_OK )
+    {
+        KernelFail( );
+    }
+    psw = Kernel_ArchLock( );
+    if ( STBC_DeepstopPending( ) != 0U )
+    {
+        STBC_DisarmDeepstop( );
+        Kernel_ArchUnlock( psw );
+        Kernel_Wakeup( serial, riic );
+        return;
+    }
+    if ( OSTM0_Stop( ) != OSTM_RESULT_OK || CGC_PrepareDeepstop( ) == 0U )
+    {
+        KernelFail( );
+    }
+    if ( STBC_DeepstopPending( ) != 0U )
+    {
+        if ( CGC_CancelDeepstop( ) == 0U || OSTM0_Start( TIMER_COMPARE ) != OSTM_RESULT_OK )
+        {
+            KernelFail( );
+        }
+        STBC_DisarmDeepstop( );
+        Kernel_ArchUnlock( psw );
+        Kernel_Wakeup( serial, riic );
+        return;
+    }
+    STBC_Deepstop( );
+    KernelFail( );
 }
 
 /*-------------------------------------------------------------------------------------------------
     Kernel_Wakeup
 -------------------------------------------------------------------------------------------------*/
-void    Kernel_Wakeup   ( struct RLIN3 *serial )
+void    Kernel_Wakeup   ( struct RLIN3 *serial, struct RIIC *riic )
 {
-    Kernel_ResumeLedTimer( );
-    RLIN3_Resume    ( serial );
-    RIIC0_Resume    ( );
+    if ( Kernel_ResumeLedTimer( ) != KERNEL_OK )
+    {
+        KernelFail( );
+    }
+    if ( RLIN3_Resume( serial ) != VDI_OK )
+    {
+        KernelFail( );
+    }
+    if ( RIIC_Resume( riic ) != RIIC_RESULT_OK )
+    {
+        KernelFail( );
+    }
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -476,11 +602,6 @@ void Kernel_EventInit( Kernel_Event * event )
 uint32 Kernel_EventReset( Kernel_Event * event )
 {
     uint32 psw;
-
-    if ( event == NULL )
-    {
-        return KERNEL_INVALID;
-    }
 
     psw = Kernel_ArchLock( );
     if ( event->waitersHead != NULL )
@@ -535,7 +656,7 @@ uint32 Kernel_EventWait( Kernel_Event * event, uint32 timeoutTicks )
     uint32 psw;
     TCB * thread;
 
-    if ( event == NULL || timeoutTicks > MAX_SLEEP_TICKS || running == 0U )
+    if ( timeoutTicks > MAX_SLEEP_TICKS || running == 0U )
     {
         return KERNEL_INVALID;
     }
@@ -584,11 +705,6 @@ uint32 Kernel_EventSignalFromISR( Kernel_Event * event )
     TCB * current;
     TCB * best = NULL;
     TCB * bestPrevious = NULL;
-
-    if ( event == NULL )
-    {
-        return KERNEL_INVALID;
-    }
 
     psw = Kernel_ArchLock( );
     previous = NULL;
@@ -746,4 +862,24 @@ void    KernelFail( void )
 void    KernelAbort( void )
 {
 
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TrapHandler
+-------------------------------------------------------------------------------------------------*/
+void TrapHandler( void )
+{
+    for ( ; ; )
+    {
+    }
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TrapHandler_EI
+-------------------------------------------------------------------------------------------------*/
+void TrapHandler_EI( void )
+{
+    for ( ; ; )
+    {
+    }
 }

@@ -29,16 +29,12 @@
 /*-------------------------------------------------------------------------------------------------
     object
 -------------------------------------------------------------------------------------------------*/
-static uint8 s_address;
-static RIIC_Result s_busResult;
-static Mutex s_mutex = Mutex_INITIALIZER;
-
 static const uint8 s_rowOffset[ LCD2004_ROWS ] = { 0x00U, 0x40U, 0x14U, 0x54U };
 
 /*-------------------------------------------------------------------------------------------------
     LCD_CheckResult
 -------------------------------------------------------------------------------------------------*/
-static RIIC_Result LCD_CheckResult( RIIC_Result result )
+static uint32 LCD_CheckResult( uint32 result )
 {
     if ( result != RIIC_RESULT_OK )
     {
@@ -52,14 +48,9 @@ static RIIC_Result LCD_CheckResult( RIIC_Result result )
 -------------------------------------------------------------------------------------------------*/
 static uint32 LCD_VDITransmit( VDI * this, const char * text )
 {
-    RIIC_Result result;
+    uint32 result;
 
-    if ( this == NULL || text == NULL )
-    {
-        KernelFail( );
-        return VDI_INVALID;
-    }
-    result = LCD_Transmit( 3U, text );
+    result = LCD_Transmit( ( LCD2004 * )this->context, 3U, text );
     switch ( result )
     {
         case RIIC_RESULT_OK:               return VDI_OK;
@@ -84,17 +75,22 @@ static uint32 LCD_VDITransmit( VDI * this, const char * text )
 /*-------------------------------------------------------------------------------------------------
     LCD_Constructor
 -------------------------------------------------------------------------------------------------*/
-void LCD_Constructor( LCD2004 * this )
+void LCD_Constructor( LCD2004 * this, RIIC * riic, uint8 address7 )
 {
-    if ( this == NULL )
-    {
-        KernelFail( );
-        return;
-    }
+    static const Mutex unlocked = Mutex_INITIALIZER;
 
     this->vdi.Transmit = LCD_VDITransmit;
     this->vdi.Receive = NULL;
     this->vdi.context = this;
+    this->riic = NULL;
+    this->mutex = unlocked;
+    this->busResult = RIIC_RESULT_INVALID;
+    this->address = 0U;
+    if ( address7 <= 0x7FU )
+    {
+        this->riic = riic;
+        this->address = address7;
+    }
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -112,44 +108,44 @@ static void Delay_us ( uint32 us )
 /*-------------------------------------------------------------------------------------------------
     LCD_WriteBus
 -------------------------------------------------------------------------------------------------*/
-static void LCD_WriteBus ( uint8 value )
+static void LCD_WriteBus ( LCD2004 * this, uint8 value )
 {
-    if ( s_busResult == RIIC_RESULT_OK )
+    if ( this->busResult == RIIC_RESULT_OK )
     {
-        s_busResult = RIIC0_Write( s_address, & value, 1U );
+        this->busResult = RIIC_Write( this->riic, this->address, & value, 1U );
     }
 }
 
 /*-------------------------------------------------------------------------------------------------
     LCD_WriteNibble
 -------------------------------------------------------------------------------------------------*/
-static void LCD_WriteNibble ( uint8 nibble, uint8 rs )
+static void LCD_WriteNibble ( LCD2004 * this, uint8 nibble, uint8 rs )
 {
     uint8 base;
 
     base = ( uint8 )( ( nibble << 4U ) | LCD_BACKLIGHT | rs );
 
-    LCD_WriteBus( ( uint8 )( base | LCD_EN ) );
+    LCD_WriteBus( this, ( uint8 )( base | LCD_EN ) );
     Delay_us( 2U );
-    LCD_WriteBus( base );
+    LCD_WriteBus( this, base );
     Delay_us( 50U );
 }
 
 /*-------------------------------------------------------------------------------------------------
     LCD_WriteByte
 -------------------------------------------------------------------------------------------------*/
-static void LCD_WriteByte ( uint8 value, uint8 rs )
+static void LCD_WriteByte ( LCD2004 * this, uint8 value, uint8 rs )
 {
-    LCD_WriteNibble( ( uint8 )( value >> 4U ), rs );
-    LCD_WriteNibble( ( uint8 )( value & 0x0FU ), rs );
+    LCD_WriteNibble( this, ( uint8 )( value >> 4U ), rs );
+    LCD_WriteNibble( this, ( uint8 )( value & 0x0FU ), rs );
 }
 
 /*-------------------------------------------------------------------------------------------------
     LCD_Unlock
 -------------------------------------------------------------------------------------------------*/
-static RIIC_Result LCD_Unlock( RIIC_Result result )
+static uint32 LCD_Unlock( LCD2004 * this, uint32 result )
 {
-    if ( MutexUnlock( & s_mutex ) != KERNEL_OK )
+    if ( MutexUnlock( & this->mutex ) != KERNEL_OK )
     {
         KernelFail( );
         return RIIC_RESULT_INVALID;
@@ -160,131 +156,134 @@ static RIIC_Result LCD_Unlock( RIIC_Result result )
 /*-------------------------------------------------------------------------------------------------
     LCD_ClearUnlocked
 -------------------------------------------------------------------------------------------------*/
-static void LCD_ClearUnlocked( void )
+static void LCD_ClearUnlocked( LCD2004 * this )
 {
-    LCD_WriteByte( LCD_CMD_CLEAR, 0U );
+    LCD_WriteByte( this, LCD_CMD_CLEAR, 0U );
     Delay_us( 3000U );
 }
 
 /*-------------------------------------------------------------------------------------------------
     LCD_SetCursorUnlocked
 -------------------------------------------------------------------------------------------------*/
-static void LCD_SetCursorUnlocked( uint8 row, uint8 column )
+static void LCD_SetCursorUnlocked( LCD2004 * this, uint8 row, uint8 column )
 {
     if ( row >= LCD2004_ROWS )
     {
         row = 0U;
     }
-    LCD_WriteByte( ( uint8 )( LCD_CMD_SET_DDRAM | ( s_rowOffset[ row ] + column ) ), 0U );
+    LCD_WriteByte( this, ( uint8 )( LCD_CMD_SET_DDRAM | ( s_rowOffset[ row ] + column ) ), 0U );
 }
 
 /*-------------------------------------------------------------------------------------------------
     LCD_Initialize
 -------------------------------------------------------------------------------------------------*/
-RIIC_Result LCD_Initialize ( uint8 address7 )
+uint32 LCD_Initialize ( LCD2004 * this )
 {
-    if ( MutexLock( & s_mutex ) != KERNEL_OK )
+    if ( this->riic == NULL )
     {
         return LCD_CheckResult( RIIC_RESULT_INVALID );
     }
-    s_address = address7;
-    s_busResult = RIIC_RESULT_OK;
+    if ( MutexLock( & this->mutex ) != KERNEL_OK )
+    {
+        return LCD_CheckResult( RIIC_RESULT_INVALID );
+    }
+    this->busResult = RIIC_RESULT_OK;
 
     Delay_us( 50000U );
 
-    LCD_WriteNibble( 0x3U, 0U );
+    LCD_WriteNibble( this, 0x3U, 0U );
     Delay_us( 5000U );
-    LCD_WriteNibble( 0x3U, 0U );
+    LCD_WriteNibble( this, 0x3U, 0U );
     Delay_us( 200U );
-    LCD_WriteNibble( 0x3U, 0U );
+    LCD_WriteNibble( this, 0x3U, 0U );
     Delay_us( 200U );
-    LCD_WriteNibble( 0x2U, 0U );
+    LCD_WriteNibble( this, 0x2U, 0U );
 
-    LCD_WriteByte( LCD_CMD_FUNCTION_4BIT, 0U );
-    LCD_WriteByte( LCD_CMD_DISPLAY_OFF, 0U );
-    LCD_ClearUnlocked( );
-    LCD_WriteByte( LCD_CMD_ENTRY_MODE, 0U );
-    LCD_WriteByte( LCD_CMD_DISPLAY_ON, 0U );
-    return LCD_Unlock( s_busResult );
+    LCD_WriteByte( this, LCD_CMD_FUNCTION_4BIT, 0U );
+    LCD_WriteByte( this, LCD_CMD_DISPLAY_OFF, 0U );
+    LCD_ClearUnlocked( this );
+    LCD_WriteByte( this, LCD_CMD_ENTRY_MODE, 0U );
+    LCD_WriteByte( this, LCD_CMD_DISPLAY_ON, 0U );
+    return LCD_Unlock( this, this->busResult );
 }
 
 /*-------------------------------------------------------------------------------------------------
     LCD_Clear
 -------------------------------------------------------------------------------------------------*/
-RIIC_Result LCD_Clear ( void )
+uint32 LCD_Clear ( LCD2004 * this )
 {
-    if ( MutexLock( & s_mutex ) != KERNEL_OK )
+    if ( MutexLock( & this->mutex ) != KERNEL_OK )
     {
         return LCD_CheckResult( RIIC_RESULT_INVALID );
     }
-    LCD_ClearUnlocked( );
-    return LCD_Unlock( s_busResult );
+    LCD_ClearUnlocked( this );
+    return LCD_Unlock( this, this->busResult );
 }
 
 /*-------------------------------------------------------------------------------------------------
     LCD_SetCursor
 -------------------------------------------------------------------------------------------------*/
-RIIC_Result LCD_SetCursor ( uint8 row, uint8 column )
+uint32 LCD_SetCursor ( LCD2004 * this, uint8 row, uint8 column )
 {
     if ( row >= LCD2004_ROWS || column >= LCD2004_COLUMNS )
     {
         return LCD_CheckResult( RIIC_RESULT_INVALID );
     }
-    if ( MutexLock( & s_mutex ) != KERNEL_OK )
+    if ( MutexLock( & this->mutex ) != KERNEL_OK )
     {
         return LCD_CheckResult( RIIC_RESULT_INVALID );
     }
-    LCD_SetCursorUnlocked( row, column );
-    return LCD_Unlock( s_busResult );
+    LCD_SetCursorUnlocked( this, row, column );
+    return LCD_Unlock( this, this->busResult );
 }
 
 /*-------------------------------------------------------------------------------------------------
     LCD_Transmit
 -------------------------------------------------------------------------------------------------*/
-RIIC_Result LCD_Transmit ( uint8 row, const char * text )
+uint32 LCD_Transmit ( LCD2004 * this, uint8 row, const char * text )
 {
     uint8 i;
 
-    if ( text == NULL || row >= LCD2004_ROWS )
+    if ( row >= LCD2004_ROWS )
     {
         return LCD_CheckResult( RIIC_RESULT_INVALID );
     }
-    if ( MutexLock( & s_mutex ) != KERNEL_OK )
+    if ( MutexLock( & this->mutex ) != KERNEL_OK )
     {
         return LCD_CheckResult( RIIC_RESULT_INVALID );
     }
 
-    LCD_SetCursorUnlocked( row, 0U );
+    LCD_SetCursorUnlocked( this, row, 0U );
 
     for ( i = 0U ; i < LCD2004_COLUMNS ; i++ )
     {
         char c;
 
         c = ( * text != '\0' ) ? * text ++ : ' ';
-        LCD_WriteByte( ( uint8 )c, LCD_RS );
+        LCD_WriteByte( this, ( uint8 )c, LCD_RS );
     }
-    return LCD_Unlock( s_busResult );
+    return LCD_Unlock( this, this->busResult );
 }
 
 /*-------------------------------------------------------------------------------------------------
     LCD_WriteStringAt
 -------------------------------------------------------------------------------------------------*/
-RIIC_Result LCD_WriteStringAt ( uint8 row, uint8 column, const char * text )
+uint32 LCD_WriteStringAt ( LCD2004 * this, uint8 row, uint8 column, const char * text )
 {
-    if ( row >= LCD2004_ROWS || column >= LCD2004_COLUMNS || text == 0 )
+    if ( row >= LCD2004_ROWS || column >= LCD2004_COLUMNS )
     {
         return LCD_CheckResult( RIIC_RESULT_INVALID );
     }
 
-    if ( MutexLock( & s_mutex ) != KERNEL_OK )
+    if ( MutexLock( & this->mutex ) != KERNEL_OK )
     {
         return LCD_CheckResult( RIIC_RESULT_INVALID );
     }
-    LCD_SetCursorUnlocked( row, column );
-    while ( column < LCD2004_COLUMNS && *text != '\0' && s_busResult == RIIC_RESULT_OK )
+    LCD_SetCursorUnlocked( this, row, column );
+    while ( column < LCD2004_COLUMNS && *text != '\0' && this->busResult == RIIC_RESULT_OK )
     {
-        LCD_WriteByte( ( uint8 ) *text ++ , LCD_RS );
+        LCD_WriteByte( this, ( uint8 ) *text ++ , LCD_RS );
         column++;
     }
-    return LCD_Unlock( s_busResult );
+    return LCD_Unlock( this, this->busResult );
 }

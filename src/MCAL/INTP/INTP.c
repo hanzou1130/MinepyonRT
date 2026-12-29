@@ -9,12 +9,6 @@
 #include    "PORT.h"
 
 /*-------------------------------------------------------------------------------------------------
-    extern
--------------------------------------------------------------------------------------------------*/
-extern uint32   Kernel_ArchLock  ( void );
-extern void     Kernel_ArchUnlock( uint32 psw );
-
-/*-------------------------------------------------------------------------------------------------
     INTP_Pin
 -------------------------------------------------------------------------------------------------*/
 typedef struct
@@ -95,16 +89,14 @@ static const INTP_Pin * INTP_FindPin( const INTP * this )
 -------------------------------------------------------------------------------------------------*/
 void INTP_InitConfig( INTP * this )
 {
-    if ( this != NULL )
-    {
-        PORT_Constructor( & this->base, 255U, 255U, PORT_INPUT );
-        this->intpChannel = 255U;
-        this->icuChannel = ICU_CHANNEL_MAX;
-        this->sense = ICU_EXT_SENSE_DISABLE;
-        this->callback = NULL;
-        this->initialized = 0U;
-        this->enabled = 0U;
-    }
+    PORT_Constructor( &this->base, 255U, 255U, PORT_INPUT );
+    this->intpChannel = 255U;
+    this->icuChannel = ICU_CHANNEL_MAX;
+    this->sense = ICU_EXT_SENSE_DISABLE;
+    this->callback = NULL;
+    this->context = NULL;
+    this->initialized = 0U;
+    this->enabled = 0U;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -112,13 +104,10 @@ void INTP_InitConfig( INTP * this )
 -------------------------------------------------------------------------------------------------*/
 void INTP_Constructor( INTP * this, uint8 port, uint8 pin, uint8 intpChannel, uint16 icuChannel )
 {
-    if ( this != NULL )
-    {
-        INTP_InitConfig( this );
-        PORT_Constructor( & this->base, port, pin, PORT_INPUT );
-        this->intpChannel = intpChannel;
-        this->icuChannel = icuChannel;
-    }
+    INTP_InitConfig( this );
+    PORT_Constructor( &this->base, port, pin, PORT_INPUT );
+    this->intpChannel = intpChannel;
+    this->icuChannel = icuChannel;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -129,7 +118,7 @@ INTP_Result INTP_Initialize( INTP * this )
     const INTP_Pin * pin;
     PORT_Result result;
 
-    if ( this == NULL || ( pin = INTP_FindPin( this ) ) == NULL )
+    if ( ( pin = INTP_FindPin( this ) ) == NULL )
     {
         return INTP_CheckResult( INTP_RESULT_INVALID );
     }
@@ -155,7 +144,7 @@ INTP_Result INTP_Initialize( INTP * this )
     if ( PORT_SetPullup( & this->base, 1U ) != PORT_RESULT_OK ||
          PORT_SetMode( & this->base, PORT_MODE_PERIPHERAL ) != PORT_RESULT_OK ||
          ICU_SetExternalSense( this->intpChannel, this->sense ) != ICU_RESULT_OK ||
-         ICU_SetCallback( this->icuChannel, this->callback ) != ICU_RESULT_OK )
+         ICU_SetCallback( this->icuChannel, this->callback, this->context ) != ICU_RESULT_OK )
     {
         return INTP_CheckResult( INTP_RESULT_ERROR );
     }
@@ -168,7 +157,7 @@ INTP_Result INTP_Initialize( INTP * this )
 -------------------------------------------------------------------------------------------------*/
 INTP_Result INTP_SetSense( INTP * this, ICU_ExternalSense sense )
 {
-    if ( this == NULL || this->initialized == 0U ||
+    if ( this->initialized == 0U ||
          sense < ICU_EXT_SENSE_DISABLE || sense > ICU_EXT_SENSE_HIGH_LEVEL )
     {
         return INTP_CheckResult( INTP_RESULT_INVALID );
@@ -188,9 +177,9 @@ INTP_Result INTP_SetSense( INTP * this, ICU_ExternalSense sense )
 /*-------------------------------------------------------------------------------------------------
     INTP_SetCallback
 -------------------------------------------------------------------------------------------------*/
-INTP_Result INTP_SetCallback( INTP * this, ICU_Callback callback )
+INTP_Result INTP_SetCallback( INTP * this, ICU_Callback callback, void * context )
 {
-    if ( this == NULL || this->initialized == 0U || callback == NULL )
+    if ( this->initialized == 0U )
     {
         return INTP_CheckResult( INTP_RESULT_INVALID );
     }
@@ -198,11 +187,12 @@ INTP_Result INTP_SetCallback( INTP * this, ICU_Callback callback )
     {
         return INTP_CheckResult( INTP_RESULT_BUSY );
     }
-    if ( ICU_SetCallback( this->icuChannel, callback ) != ICU_RESULT_OK )
+    if ( ICU_SetCallback( this->icuChannel, callback, context ) != ICU_RESULT_OK )
     {
         return INTP_CheckResult( INTP_RESULT_ERROR );
     }
     this->callback = callback;
+    this->context = context;
     return INTP_RESULT_OK;
 }
 
@@ -213,7 +203,7 @@ INTP_Result INTP_Enable( INTP * this )
 {
     uint32 psw;
 
-    if ( this == NULL || this->initialized == 0U || this->callback == NULL ||
+    if ( this->initialized == 0U || this->callback == NULL ||
          this->sense == ICU_EXT_SENSE_DISABLE )
     {
         return INTP_CheckResult( INTP_RESULT_INVALID );
@@ -241,7 +231,7 @@ INTP_Result INTP_Disable( INTP * this )
 {
     uint32 psw;
 
-    if ( this == NULL || this->initialized == 0U )
+    if ( this->initialized == 0U )
     {
         return INTP_CheckResult( INTP_RESULT_INVALID );
     }

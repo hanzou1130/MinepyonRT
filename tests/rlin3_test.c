@@ -10,8 +10,8 @@
 #include "RLIN3.h"
 #include "VDI.h"
 
-static volatile uint16 portRegisters[ 0x4202U / 2U ];
-static volatile uint32 portCommand;
+static volatile uint16 portRegisters[ 0x4430U / 2U ];
+static volatile uint32 portRegisters32[ 0x4C30U / 4U ];
 static ICU_Callback callbacks[ ICU_CHANNEL_MAX ];
 /*-------------------------------------------------------------------------------------------------
     WriteByte
@@ -19,9 +19,11 @@ static ICU_Callback callbacks[ ICU_CHANNEL_MAX ];
 static void WriteByte( void * context, uint8 byte );
 
 #undef REG16
+#undef REG32
 #define REG16( address ) ( portRegisters[ ( ( address ) - 0xFFC10000UL ) / 2U ] )
-#define PORT_PPCMD portCommand
+#define REG32( address ) ( portRegisters32[ ( ( address ) - 0xFFC10000UL ) / 4U ] )
 #define RLIN3_WRITE_BYTE( device, byte ) WriteByte( device, byte )
+#include "../src/MCAL/PORT/PORT.c"
 #include "../src/MCAL/RLIN3/RLIN3.c"
 #include "../src/VDI/VDI.c"
 #include "../src/Kernel/Debug/Debug.c"
@@ -50,7 +52,7 @@ static void FeedInput( const char * input )
     while ( * input != '\0' )
     {
         * RLIN3_Reg8( receiveDevice, RLIN3_REG_LURDR ) = ( uint8 )* input ++;
-        RLIN3_ReceiveInterrupt( );
+        RLIN3_ReceiveInterrupt( NULL );
     }
 }
 
@@ -95,8 +97,9 @@ uint32 MutexUnlock( Mutex * mutex )
 /*-------------------------------------------------------------------------------------------------
     ICU_SetCallback
 -------------------------------------------------------------------------------------------------*/
-ICU_Result ICU_SetCallback( uint16 channel, ICU_Callback callback )
+ICU_Result ICU_SetCallback( uint16 channel, ICU_Callback callback, void * context )
 {
+    assert( context != NULL );
     assert( channel == RLIN3_TX_CHANNEL || channel == RLIN3_RX_CHANNEL ||
             channel == RLIN3_STATUS_CHANNEL );
     assert( callback != NULL );
@@ -219,7 +222,7 @@ uint32 Kernel_EventWait( Kernel_Event * event, uint32 timeoutTicks )
             * RLIN3_Reg8( receiveDevice, RLIN3_REG_LMST ) = RLIN3_LMST_OMM0;
             assert( RLIN3_Resume( receiveDevice ) == VDI_OK );
             * RLIN3_Reg8( receiveDevice, RLIN3_REG_LEST ) = RLIN3_RX_ERRORS;
-            RLIN3_StatusInterrupt( );
+            RLIN3_StatusInterrupt( NULL );
         }
         if ( pendingInput == NULL )
         {
@@ -250,7 +253,7 @@ uint32 Kernel_EventWait( Kernel_Event * event, uint32 timeoutTicks )
             injectDuringTransmit = 0;
             FeedInput( "during\r\n" );
         }
-        callbacks[ RLIN3_TX_CHANNEL ]( );
+        callbacks[ RLIN3_TX_CHANNEL ]( NULL );
     }
     assert( event->signaled != 0U );
     event->signaled = 0U;
@@ -294,28 +297,28 @@ int main( void )
     uint8 registers[ 0x40 ] = { 0 };
     RLIN3 device = { 0 };
     Debug debug;
-    Debug emptyDebug = { NULL };
     VDI noReceive = { NULL, NULL, NULL };
     char received[ 21 ];
     unsigned int i;
     unsigned int previousFails;
 
-    PORT_PFC = 0x8000U;
-    PORT_PFCE = 0xFFFFU;
-    PORT_PFCAE = 0xFFFFU;
-    PORT_PIPC = 0xFFFFU;
-    PORT_PBDC = 0xFFFFU;
-    PORT_PM = 0xFFFFU;
-    RLIN3_SetupPins( );
+    REG16( 0xFFC10500UL ) = 0x8000U;
+    REG16( 0xFFC10600UL ) = 0xFFFFU;
+    REG16( 0xFFC10A00UL ) = 0xFFFFU;
+    REG16( 0xFFC14200UL ) = 0xFFFFU;
+    REG16( 0xFFC14100UL ) = 0xFFFFU;
+    REG16( 0xFFC10300UL ) = 0xFFFFU;
+    assert( RLIN3_SetupPins( ) == PORT_RESULT_OK );
 
-    assert( ( PORT_PFC & PORT_PIN_MASK ) == PORT_PIN_MASK );
-    assert( ( PORT_PFCE & PORT_PIN_MASK ) == 0U );
-    assert( ( PORT_PFCAE & PORT_PIN_MASK ) == 0U );
-    assert( ( PORT_PIPC & PORT_PIN_MASK ) == 0U );
-    assert( ( PORT_PBDC & PORT_PIN_MASK ) == 0U );
-    assert( ( PORT_PM & PORT_PIN_MASK ) == PORT_PIN_RX_MASK );
-    assert( ( PORT_PMC & PORT_PIN_MASK ) == PORT_PIN_MASK );
-    assert( ( PORT_PFC & 0x8000U ) != 0U );
+    assert( ( REG16( 0xFFC10500UL ) & 0x000CU ) == 0x000CU );
+    assert( ( REG16( 0xFFC10600UL ) & 0x000CU ) == 0U );
+    assert( ( REG16( 0xFFC10A00UL ) & 0x000CU ) == 0U );
+    assert( ( REG16( 0xFFC14200UL ) & 0x000CU ) == 0U );
+    assert( ( REG16( 0xFFC14100UL ) & 0x000CU ) == 0U );
+    assert( ( REG16( 0xFFC10300UL ) & 0x000CU ) == 0x0008U );
+    assert( ( REG16( 0xFFC10400UL ) & 0x000CU ) == 0x000CU );
+    assert( ( REG16( 0xFFC14000UL ) & 0x0008U ) != 0U );
+    assert( ( REG16( 0xFFC10500UL ) & 0x8000U ) != 0U );
 
     device.vdi.Transmit = RLIN3_Transmit;
     device.vdi.Receive = RLIN3_Receive;
@@ -334,6 +337,10 @@ int main( void )
     callbacks[ RLIN3_RX_CHANNEL ] = RLIN3_ReceiveInterrupt;
     callbacks[ RLIN3_STATUS_CHANNEL ] = RLIN3_StatusInterrupt;
     completeTransfer = 1;
+    previousFails = failCount;
+    assert( RLIN3_PrepareDeepstop( &device ) == VDI_INVALID );
+    assert( failCount == previousFails + 1U );
+    assert( ( REG16( 0xFFC10400UL ) & 0x000CU ) == 0x000CU );
 
     Debug_Constructor( &debug, &device.vdi );
     testContention = 1;
@@ -346,7 +353,6 @@ int main( void )
     assert( Debug_Receive( &debug, received, sizeof( received ) ) == VDI_OK );
     assert( injectDuringTransmit == 0 && strcmp( received, "during" ) == 0 );
     assert( VDI_Transmit( &device.vdi, "" ) == VDI_OK );
-    assert( VDI_Transmit( &device.vdi, NULL ) == VDI_INVALID );
 
     completeTransfer = 0;
     assert( Debug_Transmit( &debug, "x" ) == VDI_TIMEOUT );
@@ -364,11 +370,7 @@ int main( void )
 
     assert( Debug_Receive( &debug, received, sizeof( received ) ) == VDI_NOT_INITIALIZED );
     device.initialized = 1U;
-    assert( VDI_Receive( NULL, received, sizeof( received ) ) == VDI_INVALID );
     assert( VDI_Receive( &noReceive, received, sizeof( received ) ) == VDI_INVALID );
-    assert( Debug_Receive( NULL, received, sizeof( received ) ) == VDI_INVALID );
-    assert( Debug_Receive( &emptyDebug, received, sizeof( received ) ) == VDI_NOT_INITIALIZED );
-    assert( VDI_Receive( &device.vdi, NULL, sizeof( received ) ) == VDI_INVALID );
     assert( VDI_Receive( &device.vdi, received, 0U ) == VDI_INVALID );
     FeedInput( "hello\r" );
     pendingInput = "\nsecond\r\n";
@@ -400,7 +402,7 @@ int main( void )
     assert( strcmp( received, "recovered" ) == 0 );
 
     registers[ RLIN3_REG_LEST ] = RLIN3_RX_ERRORS;
-    RLIN3_StatusInterrupt( );
+    RLIN3_StatusInterrupt( NULL );
     FeedInput( "discarded\r\nok\r\n" );
     assert( Debug_Receive( &debug, received, sizeof( received ) ) == VDI_RECEIVE_ERROR );
     assert( Debug_Receive( &debug, received, sizeof( received ) ) == VDI_OK );
@@ -428,6 +430,10 @@ int main( void )
     assert( RLIN3_Stop( &device ) == VDI_OK );
     assert( device.stopped != 0U && device.rxRead == device.rxWrite &&
             registers[ RLIN3_REG_LCUC ] == 0U );
+    assert( RLIN3_PrepareDeepstop( &device ) == VDI_OK );
+    assert( REG32( 0xFFC10100UL ) == 0x00040004UL );
+    assert( ( REG16( 0xFFC10400UL ) & 0x000CU ) == 0U );
+    assert( ( REG16( 0xFFC10300UL ) & 0x000CU ) == 0x0008U );
     assert( RLIN3_Stop( &device ) == VDI_INVALID );
     assert( VDI_Transmit( &device.vdi, "x" ) == VDI_NOT_INITIALIZED );
     assert( RLIN3_Resume( &device ) == VDI_TIMEOUT );
@@ -438,6 +444,8 @@ int main( void )
     assert( resumeDuringReceive == 0 && strcmp( received, "last" ) == 0 &&
             failCount == previousFails );
     assert( device.stopped == 0U && registers[ RLIN3_REG_LUOER ] == 3U );
+    assert( ( REG16( 0xFFC10400UL ) & 0x000CU ) == 0x000CU );
+    assert( ( REG16( 0xFFC10300UL ) & 0x000CU ) == 0x0008U );
     assert( RLIN3_Resume( &device ) == VDI_INVALID );
     assert( failCount != 0U );
     return 0;

@@ -33,6 +33,7 @@ typedef void ( *Kernel_Thread )( void );
 -------------------------------------------------------------------------------------------------*/
 struct TCB;
 struct RLIN3;
+struct RIIC;
 typedef struct
 {
     struct TCB * volatile waitersHead;
@@ -58,14 +59,21 @@ enum
 /*-------------------------------------------------------------------------------------------------
     API
 -------------------------------------------------------------------------------------------------*/
-void    Kernel_Init                 ( void );
+/* Initialize the kernel and the required event before main starts.
+   Event pointers passed to the kernel API must be valid. */
+void    Kernel_Constructor          ( Kernel_Event * event );
+/* Entry must be a valid thread function. */
 uint32  Kernel_Create               ( Kernel_Thread entry , uint8 priority );
+/* Entry must be a valid thread function. Create before KernelStart;
+   at least one thread must be created normally.
+   Release all deferred threads from a running thread with interrupts enabled. */
+uint32  Kernel_CreateDeferred       ( Kernel_Thread entry , uint8 priority );
+uint32  Kernel_ReleaseDeferred      ( void );
 uint32  KernelStart                 ( void );
 uint32  Kernel_Wait                 ( uint32 ticks );
-/* Stops RIIC, the supplied RLIN3 device, and the LED timer; does not yet
-   place the CPU in a low-power mode. */
-void     Kernel_Sleep               ( struct RLIN3 * serial );
-void     Kernel_Wakeup              ( struct RLIN3 * serial );
+/* Arm INTP6 with STBC_ArmDeepstop before calling. DeepSTOP restarts from reset. */
+void     Kernel_Deepstop            ( struct RLIN3 * serial, struct RIIC * riic );
+void     Kernel_Wakeup              ( struct RLIN3 * serial, struct RIIC * riic );
 uint32  Kernel_GetTicks             ( void );
 /* True only in a running non-idle thread with interrupts enabled. */
 uint8   Kernel_IsThreadContext      ( void );

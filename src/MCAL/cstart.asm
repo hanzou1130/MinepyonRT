@@ -43,7 +43,8 @@ __cstart:
     stsr 5, r10, 0
     andi 0xFFDF, r10, r10
     ldsr r10, 3, 0
-    jarl _Boot_Initialize, lp
+    mov #_buttonEvent, r6
+    jarl _Kernel_Constructor, lp
     mov #_exit, lp
     mov #_main, r10
     ldsr r10, 2, 0

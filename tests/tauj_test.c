@@ -135,7 +135,6 @@ int main( void )
     TAUJ0_TO = 0x05U;
     interruptControl = 0x0041U;
 
-    assert( TAUJ_Start( NULL ) == TAUJ_RESULT_INVALID );
     assert( TAUJ_Stop( &empty ) == TAUJ_RESULT_INVALID );
     TAUJ_Constructor( &timer );
     assert( TAUJ_Start( &timer ) == TAUJ_RESULT_NOT_INITIALIZED );
@@ -178,7 +177,9 @@ int main( void )
     AdvanceTimer( 1U );
     assert( TAUJ0_TO == 0x0DU );
     assert( TAUJ_Start( &timer ) == TAUJ_RESULT_BUSY );
+    interruptControl = 0x1041U;
     assert( TAUJ_Stop( &timer ) == TAUJ_RESULT_OK );
+    assert( interruptControl == 0x00C1U );
     assert( ( TAUJ0_TE & TAUJ_CHANNEL_MASK ) == 0U );
     assert( TAUJ0_TOE == 0x07U );
     assert( TAUJ0_TO == 0x05U );

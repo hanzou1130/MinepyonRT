@@ -12,11 +12,13 @@
 #include    <stdio.h>
 #include    "type.h"
 #include    "LCD2004.h"
+#include    "MCAL.h"
+#include    "ICU.h"
 #include    "INTP.h"
 #include    "PORT.h"
 #include    "RIIC.h"
 #include    "RLIN3.h"
-#include    "VDI.h"
+#include    "STBC.h"
 #include    "Kernel.h"
 #include    "Mutex.h"
 #include    "Debug.h"
@@ -25,8 +27,7 @@
     define
 -------------------------------------------------------------------------------------------------*/
 #define DEBUG_INTERVAL_TICKS    200U
-#define I2C_CLOCK_HZ            555556UL
-#define LCD_ADDRESS             0x27U
+
 #define BUTTON_PORT             8U
 #define BUTTON_PIN              2U
 #define BUTTON_INTP_CHANNEL     6U
@@ -40,9 +41,12 @@
 static volatile uint32 counterA;
 static volatile uint32 counterB;
 static RLIN3    usb;
+static RIIC     lcdBus;
+static LCD2004  lcd;
 static Debug    UsbDebug;
 static INTP     button;
-static Kernel_Event buttonEvent;
+/* cstart.asm passes this event to Kernel_Constructor before main. */
+Kernel_Event buttonEvent;
 static Mutex lcdStartupMutex = Mutex_INITIALIZER;
 static uint8 peripheralsStopped;
 static PORT_Level previousButtonLevel = PORT_LEVEL_HIGH;
@@ -50,9 +54,9 @@ static PORT_Level previousButtonLevel = PORT_LEVEL_HIGH;
 /*-------------------------------------------------------------------------------------------------
     ButtonInterrupt
 -------------------------------------------------------------------------------------------------*/
-static void ButtonInterrupt( void )
+static void ButtonInterrupt( void * context )
 {
-    if ( Kernel_EventSignalFromISR( & buttonEvent ) != KERNEL_OK )
+    if ( Kernel_EventSignalFromISR( ( Kernel_Event * )context ) != KERNEL_OK )
     {
         KernelFail( );
     }
@@ -64,6 +68,9 @@ static void ButtonInterrupt( void )
 static void UpdateButton( void )
 {
     PORT_Level level;
+    uint32 psw;
+    uint8 pending;
+    uint8 armed;
 
     if ( PORT_Read( INTP_AsPort( & button ), & level ) != PORT_RESULT_OK )
     {
@@ -76,36 +83,45 @@ static void UpdateButton( void )
     }
     if ( level == PORT_LEVEL_LOW && previousButtonLevel == PORT_LEVEL_HIGH )
     {
-        if ( peripheralsStopped != 0U )
+        LCD_WriteStringAt( &lcd , 3 , 0 , "DEEPSTOP" );
+        psw = Kernel_ArchLock( );
+        /* Latch wake events before changing the interrupt sense. */
+        STBC_ArmDeepstop( );
+        if ( ICU_GetRF( BUTTON_ICU_CHANNEL, &pending ) != ICU_RESULT_OK )
         {
-            Kernel_Wakeup   ( &usb );
-            peripheralsStopped = 0U;
-            LCD_WriteStringAt( 3 , 1 , "WAKEUP" );
+            KernelFail( );
+        }
+        armed = ( uint8 )( pending == 0U && buttonEvent.signaled == 0U );
+        if ( armed != 0U )
+        {
+            if ( INTP_Disable( &button ) != INTP_RESULT_OK ||
+                 INTP_SetSense( &button, ICU_EXT_SENSE_FALLING_EDGE ) != INTP_RESULT_OK ||
+                 INTP_Enable( &button ) != INTP_RESULT_OK )
+            {
+                KernelFail( );
+            }
         }
         else
         {
-            LCD_WriteStringAt( 3 , 1 , "SLEEP " );
-            Kernel_Sleep( & usb );
-            peripheralsStopped = 1U;
+            STBC_DisarmDeepstop( );
         }
-    }
-    else if ( peripheralsStopped == 0U )
-    {
+        Kernel_ArchUnlock( psw );
+        if ( armed != 0U )
+        {
+            peripheralsStopped = 1U;
+            Kernel_Deepstop( &usb, &lcdBus );
+            if ( INTP_Disable( &button ) != INTP_RESULT_OK ||
+                 INTP_SetSense( &button, ICU_EXT_SENSE_BOTH_EDGE ) != INTP_RESULT_OK ||
+                 INTP_Enable( &button ) != INTP_RESULT_OK )
+            {
+                KernelFail( );
+            }
+            peripheralsStopped = 0U;
+        }
+        LCD_WriteStringAt( &lcd , 3 , 0 , "WAKEUP  " );
     }
     previousButtonLevel = level;
     if ( MutexUnlock( & lcdStartupMutex ) != KERNEL_OK )
-    {
-        KernelFail( );
-    }
-}
-
-/*-------------------------------------------------------------------------------------------------
-    WaitForLcdStartup
--------------------------------------------------------------------------------------------------*/
-static void WaitForLcdStartup( void )
-{
-    if ( MutexLock( & lcdStartupMutex ) != KERNEL_OK ||
-         MutexUnlock( & lcdStartupMutex ) != KERNEL_OK )
     {
         KernelFail( );
     }
@@ -123,7 +139,7 @@ static void WriteLcd( uint8 row, uint8 column, const char * text )
     }
     if ( peripheralsStopped == 0U )
     {
-        LCD_WriteStringAt( row, column, text );
+        LCD_WriteStringAt( &lcd, row, column, text );
     }
     if ( MutexUnlock( & lcdStartupMutex ) != KERNEL_OK )
     {
@@ -160,11 +176,19 @@ static void InitializeLcd( void )
     {
         KernelFail( );
     }
-    LCD_Initialize( LCD_ADDRESS );
-    LCD_Transmit( 0U, "MinepyonRT" );
-    LCD_Transmit( 1U, "THREAD A: " );
-    LCD_Transmit( 2U, "THREAD B: " );
+    LCD_Initialize( & lcd );
+    LCD_Transmit( & lcd, 0U, "MinepyonRT" );
+    LCD_Transmit( & lcd, 1U, "THREAD A: " );
+    LCD_Transmit( & lcd, 2U, "THREAD B: " );
+    if ( STBC_WasDeepstopWakeup( ) != 0U )
+    {
+        LCD_WriteStringAt( & lcd , 3 , 0 , "WAKEUP  " );
+    }
     if ( MutexUnlock( & lcdStartupMutex ) != KERNEL_OK )
+    {
+        KernelFail( );
+    }
+    if ( Kernel_ReleaseDeferred( ) != KERNEL_OK )
     {
         KernelFail( );
     }
@@ -177,7 +201,6 @@ static void ThreadA( void )
 {
     char message[ 20 ];
 
-    WaitForLcdStartup( );
     for ( ; ; )
     {
         counterA++;
@@ -198,7 +221,6 @@ static void ThreadB( void )
 {
     char message[ ] = "THREAD B: 00000000\r\n";
 
-    WaitForLcdStartup( );
     for ( ; ; )
     {
         counterB ++;
@@ -222,7 +244,6 @@ static void ThreadC( void )
     char    display[ LCD_RECEIVE_COLUMNS + 1U ];
     uint32  i;
 
-    WaitForLcdStartup( );
     for ( ; ; )
     {
         Debug_Receive   ( &UsbDebug , message , sizeof( message ) );
@@ -246,8 +267,16 @@ static void ThreadINT( void )
 {
     uint32 result;
 
-    WaitForLcdStartup( );
-    UpdateButton( );
+    INTP_Constructor( &button , BUTTON_PORT , BUTTON_PIN , BUTTON_INTP_CHANNEL , BUTTON_ICU_CHANNEL );
+    INTP_Initialize ( &button );
+    INTP_SetSense   ( &button , ICU_EXT_SENSE_BOTH_EDGE );
+    INTP_SetCallback( &button , ButtonInterrupt , &buttonEvent );
+    if ( PORT_Read( INTP_AsPort( &button ), &previousButtonLevel ) != PORT_RESULT_OK )
+    {
+        KernelFail( );
+    }
+    INTP_Enable     ( &button );
+
     for ( ; ; )
     {
         if ( Kernel_EventWait( & buttonEvent, KERNEL_EVENT_WAIT_FOREVER ) != KERNEL_OK )
@@ -271,30 +300,19 @@ static void ThreadINT( void )
 -------------------------------------------------------------------------------------------------*/
 void    main( void )
 {
-    RLIN3_Constructor   ( & usb , UNIT0 );
+    RLIN3_Constructor   ( &usb      , UNIT0 );
+    Debug_Constructor   ( &UsbDebug , &usb.vdi );
+    RIIC_Constructor    ( &lcdBus   , UNIT1 );
+    LCD_Constructor     ( &lcd      , &lcdBus , LCD_ADDRESS );
 
-    Debug_Constructor   ( & UsbDebug    , &usb.vdi );
-
-    RIIC0_Initialize( I2C_CLOCK_HZ );
-
-    Kernel_Init     ( );
-    Kernel_EventInit( & buttonEvent );
-    INTP_Constructor( & button, BUTTON_PORT, BUTTON_PIN, BUTTON_INTP_CHANNEL, BUTTON_ICU_CHANNEL );
-    INTP_Initialize( & button );
-    INTP_SetSense( & button, ICU_EXT_SENSE_BOTH_EDGE );
-    INTP_SetCallback( & button, ButtonInterrupt );
-    INTP_Enable( & button );
-    if ( Kernel_Create( InitializeLcd, 0U ) != KERNEL_OK ||
-         Kernel_Create( ThreadA, 1U ) != KERNEL_OK ||
-         Kernel_Create( ThreadB, 1U ) != KERNEL_OK ||
-         Kernel_Create( ThreadC, 1U ) != KERNEL_OK ||
-         Kernel_Create( ThreadINT, 1U ) != KERNEL_OK ||
-         KernelStart( ) != KERNEL_OK )
-    {
-        KernelFail( );
-    }
+    Kernel_Create       ( InitializeLcd, 0U );
+    Kernel_CreateDeferred( ThreadA   , 1U );
+    Kernel_CreateDeferred( ThreadB   , 1U );
+    Kernel_CreateDeferred( ThreadC   , 1U );
+    Kernel_CreateDeferred( ThreadINT , 1U );
+    KernelStart         ( );
 
     for ( ; ; )
     {
     }
-}
+ }

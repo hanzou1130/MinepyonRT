@@ -18,6 +18,7 @@ static uint8 intc2[ 358 * 2 ];
 static uint8 fcla[ 14 * 4 ];
 static uint32 mockPsw;
 static uint32 callbackCount;
+static void * callbackContext;
 static uint32 failCount;
 static uint8 failJumpActive;
 static jmp_buf failJump;
@@ -100,8 +101,9 @@ void KernelFail( void )
 /*-------------------------------------------------------------------------------------------------
     Callback
 -------------------------------------------------------------------------------------------------*/
-static void Callback( void )
+static void Callback( void * context )
 {
+    callbackContext = context;
     callbackCount ++;
 }
 
@@ -151,20 +153,25 @@ int main( void )
     assert( REG16( 0xFFC10720UL ) == 4U );
 
     assert( ICU_Enable( 37U ) == ICU_RESULT_INVALID );
-    assert( ICU_SetCallback( ICU_KERNEL_TICK_CHANNEL, Callback ) == ICU_RESULT_RESERVED );
+    assert( ICU_SetCallback( ICU_KERNEL_TICK_CHANNEL, Callback, NULL ) == ICU_RESULT_RESERVED );
     assert( ICU_Disable( ICU_CHANNEL_MAX ) == ICU_RESULT_INVALID );
     assert( ICU_SetExternalSense( 9U, ICU_EXT_SENSE_RISING_EDGE ) == ICU_RESULT_INVALID );
     assert( ICU_SetExternalSense( 13U, ICU_EXT_SENSE_HIGH_LEVEL ) == ICU_RESULT_OK );
     assert( ICU_GetExternalSenseRaw( 13U, & sense ) == ICU_RESULT_OK && sense == 5U );
-    assert( ICU_SetCallback( 300U, Callback ) == ICU_RESULT_OK );
+    assert( ICU_SetCallback( 300U, Callback, & port ) == ICU_RESULT_OK );
+    assert( ICU_GetContext( 300U ) == & port );
+    assert( ICU_GetContext( ICU_CHANNEL_MAX ) == NULL );
     assert( ICU_Enable( 300U ) == ICU_RESULT_OK );
     assert( intc2[ 600 ] == 0x4FU );
     intc2[ 601 ] = 0x10U;
     ICU_Handler( 300U );
     assert( callbackCount == 1U && ICU_DiagLastChannel == 300U && ICU_DiagHitCount == 1U );
+    assert( callbackContext == & port );
     assert( intc2[ 601 ] == 0x10U );
     assert( ICU_ClrRF( 300U ) == ICU_RESULT_OK && intc2[ 601 ] == 0U );
+    assert( ICU_GetRF( 300U, &sense ) == ICU_RESULT_OK && sense == 0U );
     assert( ICU_SetRF( 300U ) == ICU_RESULT_OK && intc2[ 601 ] == 0x10U );
+    assert( ICU_GetRF( 300U, &sense ) == ICU_RESULT_OK && sense == 1U );
     intc2[ 601 ] = 0x90U;
     assert( ICU_ClrRF( 300U ) == ICU_RESULT_UNSUPPORTED && intc2[ 601 ] == 0x90U );
     assert( ICU_SetRF( 300U ) == ICU_RESULT_UNSUPPORTED && intc2[ 601 ] == 0x90U );
@@ -183,13 +190,13 @@ int main( void )
     assert( ( REG16( 0xFFC14300UL ) & 2U ) != 0U );
     assert( INTP_Enable( & input ) == INTP_RESULT_INVALID );
     assert( INTP_SetSense( & input, ICU_EXT_SENSE_FALLING_EDGE ) == INTP_RESULT_OK );
-    assert( INTP_SetCallback( & input, Callback ) == INTP_RESULT_OK );
+    assert( INTP_SetCallback( & input, Callback, & input ) == INTP_RESULT_OK );
     intc2[ 37U * 2U + 1U ] = 0x10U;
     assert( INTP_Enable( & input ) == INTP_RESULT_OK );
     assert( fcla[ 0 ] == 2U && intc2[ 74 ] == 0x4FU && intc2[ 75 ] == 0U );
     assert( INTP_SetSense( & input, ICU_EXT_SENSE_RISING_EDGE ) == INTP_RESULT_BUSY );
     ICU_Handler( 37U );
-    assert( callbackCount == 2U );
+    assert( callbackCount == 2U && callbackContext == & input );
     assert( INTP_Disable( & input ) == INTP_RESULT_OK );
     assert( ( intc2[ 74 ] & 0x80U ) != 0U && mockPsw == 0U );
 

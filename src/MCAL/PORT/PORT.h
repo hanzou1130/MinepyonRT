@@ -62,7 +62,8 @@ typedef struct
     uint8   initialized;
 } PORT;
 
-/* R7F701684, 100-pin package. Construct before use; configure direction separately. */
+/* R7F701684, 100-pin package. Object and output pointers must be valid.
+   Construct before use; configure direction separately. */
 
 PORT *      GetPORT                ( uint8 channel, uint8 pin );
 void        PORT_Constructor       ( PORT * this, uint8 channel, uint8 pin, uint8 dir );

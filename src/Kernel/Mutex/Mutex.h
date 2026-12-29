@@ -21,7 +21,8 @@ typedef struct Mutex
 /*-------------------------------------------------------------------------------------------------
     Mutex_API
 -------------------------------------------------------------------------------------------------*/
-/* Initialize before use; do not call from interrupts or with thread interrupts disabled.
+/* The mutex pointer must be valid. Initialize before use; do not call from
+   interrupts or with thread interrupts disabled.
    Mutexes are non-recursive and require release before thread return or kernel start.
    Priority inheritance is transitive; waiters are selected by priority, then FIFO. */
 #define Mutex_INITIALIZER { 0, { 0, 0 }, 0 }

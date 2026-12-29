@@ -22,6 +22,7 @@ if(MINEPYONRT_BUILD_HOST_TESTS)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/Kernel/Debug"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/Kernel/Mutex"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/MCAL"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/MCAL/CGC"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/MCAL/ICU"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/MCAL/INTP"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/MCAL/LED17"
@@ -29,6 +30,7 @@ if(MINEPYONRT_BUILD_HOST_TESTS)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/MCAL/PORT"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/MCAL/RIIC"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/MCAL/RLIN3"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/MCAL/STBC"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/MCAL/TAUJ"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/VDI"
         )

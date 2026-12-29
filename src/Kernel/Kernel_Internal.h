@@ -17,6 +17,7 @@ typedef enum
     THREAD_SLEEPING ,
     THREAD_WAITING_MUTEX,
     THREAD_WAITING_EVENT,
+    THREAD_WAITING_STARTUP,
     THREAD_FINISHED
 } ThreadState;
 
@@ -51,5 +52,7 @@ void    Kernel_PushThread           ( TCB *thread );
 void    Kernel_RemoveReadyThread    ( TCB *thread );
 TCB    *Kernel_Dispatcher            ( void );
 uint32 *Kernel_InterruptExit        ( uint32 *frame );
+void    TrapHandler                 ( void );
+void    TrapHandler_EI              ( void );
 
 #endif

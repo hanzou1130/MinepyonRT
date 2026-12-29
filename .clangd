@@ -5,6 +5,7 @@ CompileFlags:
     - -IC:/MinepyonRT/src/Kernel/Debug
     - -IC:/MinepyonRT/src/Kernel/Mutex
     - -IC:/MinepyonRT/src/MCAL
+    - -IC:/MinepyonRT/src/MCAL/CGC
     - -IC:/MinepyonRT/src/MCAL/ICU
     - -IC:/MinepyonRT/src/MCAL/INTP
     - -IC:/MinepyonRT/src/MCAL/LED17
@@ -12,6 +13,7 @@ CompileFlags:
     - -IC:/MinepyonRT/src/MCAL/PORT
     - -IC:/MinepyonRT/src/MCAL/RIIC
     - -IC:/MinepyonRT/src/MCAL/RLIN3
+    - -IC:/MinepyonRT/src/MCAL/STBC
     - -IC:/MinepyonRT/src/MCAL/TAUJ
     - -IC:/MinepyonRT/src/VDI
     - -Wno-main-return-type

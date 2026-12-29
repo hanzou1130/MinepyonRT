@@ -33,7 +33,7 @@
   <header>
     <h1>MinepyonRT カーネル 基本設計書</h1>
     <p class="lead">カーネルの外部機能、運用条件、起動・実行シーケンスを定義する。</p>
-    <div class="meta"><strong>対象:</strong> <code>Kernel_Init</code>、<code>Kernel_Create</code>、<code>KernelStart</code>、<code>KernelSleep</code><br>
+    <div class="meta"><strong>対象:</strong> <code>Kernel_Constructor</code>、<code>Kernel_Create</code>、<code>KernelStart</code>、<code>KernelSleep</code><br>
       <strong>設計ベース:</strong> 現行実装 <code>src/Kernel/Kernel.c</code> / <code>src/Kernel/Kernel.h</code></div>
     <nav aria-label="設計書"><a href="kernel-architecture.html">アーキテクチャ設計書</a><a href="kernel-detailed-design.html">詳細設計書</a></nav>
   </header>
@@ -65,7 +65,7 @@
           <text x="150" y="60"><tspan x="150">リセット／ベクタ</tspan><tspan x="150" dy="23">boot.asm</tspan></text>
           <text x="480" y="60"><tspan x="480">Cランタイム／クロック</tspan><tspan x="480" dy="23">cstart.asm・Boot.c</tspan></text>
           <text x="810" y="60"><tspan x="810">アプリケーション</tspan><tspan x="810" dy="23">main.c・各スレッド</tspan></text>
-          <text x="172" y="208"><tspan x="172">アプリケーション層</tspan><tspan x="172" dy="24">Kernel_Init / Create</tspan><tspan x="172" dy="22">Start / Sleep を呼出し</tspan></text>
+          <text x="172" y="208"><tspan x="172">アプリケーション層</tspan><tspan x="172" dy="24">Kernel_Constructor / Create</tspan><tspan x="172" dy="22">Start / Sleep を呼出し</tspan></text>
           <text x="530" y="200"><tspan x="530">カーネル層（Kernel.c）</tspan><tspan x="530" dy="24">API・TCB／状態管理</tspan><tspan x="530" dy="22">優先度選択・起床処理</tspan></text>
           <text x="840" y="208"><tspan x="840">OSTM MCAL</tspan><tspan x="840" dy="24">OSTM0</tspan><tspan x="840" dy="22">EIチャネル84</tspan></text>
           <text x="172" y="366"><tspan x="172">デバイス層</tspan><tspan x="172" dy="22">VDI / MCAL</tspan><tspan x="172" dy="20">例: LCD・RIIC</tspan></text>
@@ -99,7 +99,7 @@
     <table>
       <thead><tr><th>API</th><th>用途</th><th>入力・呼出し条件</th><th>結果</th></tr></thead>
       <tbody>
-        <tr><td><code>void Kernel_Init(void)</code></td><td>カーネル管理状態を初期化</td><td>スレッド登録前に呼ぶ</td><td>戻り値なし。登録数、現在スレッド、tick、runningを初期化</td></tr>
+        <tr><td><code>void Kernel_Constructor(Kernel_Event *event)</code></td><td>カーネル管理状態とイベントを初期化</td><td>有効なイベントを指定し、スレッド登録前に呼ぶ</td><td>戻り値なし。登録数、現在スレッド、tick、runningとイベント待ち状態を初期化</td></tr>
         <tr><td><code>uint32 Kernel_Create(Kernel_Thread entry, uint8 priority)</code></td><td>スレッドを登録して初期フレームを作成</td><td><code>entry != NULL</code>、priority != 255、Start前</td><td>成功、無効引数／状態、登録数上限を返す</td></tr>
         <tr><td><code>uint32 KernelStart(void)</code></td><td>アイドルスレッドとtickタイマを設定して最初のスレッドへ移行</td><td>1本以上登録済み、未起動</td><td>タイマ異常または入力状態異常。正常なコンテキスト移行後は通常戻らない</td></tr>
         <tr><td><code>uint32 KernelSleep(uint32 ticks)</code></td><td>呼出しスレッドを指定tick数だけ待機</td><td>実行中スレッド、割込み有効、1～0x7fffffff ticks</td><td>起床後 <code>KERNEL_OK</code>。条件不適合時 <code>KERNEL_INVALID</code></td></tr>
@@ -133,14 +133,13 @@
     <h2>4. 起動・実行シーケンス</h2>
     <ol>
       <li>リセットベクタからCPU／Cランタイムの初期化を行い、<code>Boot_Initialize</code>でクロックを設定する。</li>
+      <li><code>cstart.asm</code>が <code>Boot_Initialize</code> の後、<code>buttonEvent</code>を渡して <code>main</code> の直前に <code>Kernel_Constructor</code>を呼ぶ。</li>
       <li>アプリケーションが必要なデバイスを初期化する。</li>
-      <li><code>Kernel_Init</code>を呼ぶ。</li>
       <li><code>Kernel_Create</code>でスレッドを登録する。登録失敗時はアプリケーション側でエラー処理する。</li>
       <li><code>KernelStart</code>がアイドルスレッド、最初の実行スレッド、OSTM0を準備する。</li>
       <li>OSTM0 tickごとに経過tickと起床時刻を更新し、次のREADYスレッドのコンテキストへ復帰する。</li>
     </ol>
-    <pre aria-label="初期化の例"><code>Kernel_Init();
-Kernel_Create(SerialTestThread, 0U);
+    <pre aria-label="初期化の例"><code>Kernel_Create(SerialTestThread, 0U);
 Kernel_Create(ThreadA, 1U);
 Kernel_Create(ThreadB, 1U);
 KernelStart();</code></pre>

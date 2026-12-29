@@ -9,7 +9,6 @@
 /*-------------------------------------------------------------------------------------------------
     include
 -------------------------------------------------------------------------------------------------*/
-#include <stddef.h>
 #include    "type.h"
 #include    "Debug.h"
 #include    "VDI.h"
@@ -21,13 +20,9 @@
 /*-------------------------------------------------------------------------------------------------
     Debug_Constructor
 -------------------------------------------------------------------------------------------------*/
-void    Debug_Constructor( Debug * this , VDI * device )
+void    Debug_Constructor( Debug *this , VDI *device )
 {
-    if ( this != NULL )
-    {
-        this->device = ( device != NULL &&
-                         ( device->Transmit != NULL || device->Receive != NULL ) ) ? device : NULL;
-    }
+    this->device = device;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -35,15 +30,7 @@ void    Debug_Constructor( Debug * this , VDI * device )
 -------------------------------------------------------------------------------------------------*/
 uint32  Debug_Transmit( Debug * this , const char * text )
 {
-    if ( this == NULL || text == NULL )
-    {
-        return VDI_INVALID;
-    }
-    if ( this->device == NULL )
-    {
-        return VDI_NOT_INITIALIZED;
-    }
-    return VDI_Transmit( this->device , text );
+    return  VDI_Transmit( this->device , text );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -51,13 +38,5 @@ uint32  Debug_Transmit( Debug * this , const char * text )
 -------------------------------------------------------------------------------------------------*/
 uint32 Debug_Receive( Debug * this, char * text, uint32 size )
 {
-    if ( this == NULL || text == NULL || size == 0U )
-    {
-        return VDI_INVALID;
-    }
-    if ( this->device == NULL )
-    {
-        return VDI_NOT_INITIALIZED;
-    }
-    return VDI_Receive( this->device, text, size );
+    return  VDI_Receive( this->device , text , size );
 }

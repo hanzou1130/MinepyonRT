@@ -1,4 +1,4 @@
-file(GLOB_RECURSE PROJECT_SOURCES
+file(GLOB_RECURSE PROJECT_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/src/*.c"
     "${CMAKE_SOURCE_DIR}/src/*.asm"
 )
@@ -17,6 +17,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     "${CMAKE_SOURCE_DIR}/src/Kernel/Debug"
     "${CMAKE_SOURCE_DIR}/src/Kernel/Mutex"
     "${CMAKE_SOURCE_DIR}/src/MCAL"
+    "${CMAKE_SOURCE_DIR}/src/MCAL/CGC"
     "${CMAKE_SOURCE_DIR}/src/MCAL/ICU"
     "${CMAKE_SOURCE_DIR}/src/MCAL/INTP"
     "${CMAKE_SOURCE_DIR}/src/MCAL/LED17"
@@ -24,6 +25,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     "${CMAKE_SOURCE_DIR}/src/MCAL/PORT"
     "${CMAKE_SOURCE_DIR}/src/MCAL/RIIC"
     "${CMAKE_SOURCE_DIR}/src/MCAL/RLIN3"
+    "${CMAKE_SOURCE_DIR}/src/MCAL/STBC"
     "${CMAKE_SOURCE_DIR}/src/MCAL/TAUJ"
     "${CMAKE_SOURCE_DIR}/src/VDI"
 )

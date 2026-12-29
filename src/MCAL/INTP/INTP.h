@@ -29,12 +29,14 @@ typedef struct
     uint16              icuChannel;
     ICU_ExternalSense   sense;
     ICU_Callback        callback;
+    void *              context;
     uint8               initialized;
     uint8               enabled;
 } INTP;
 
-/* Construct, initialize, set sense/callback, then enable. Do not copy active objects
-   or select the same INTP signal on multiple pins. Serialize operations per object.
+/* Object and callback pointers must be valid. Construct, initialize, set
+   sense/callback, then enable. Do not copy active objects or select the same
+   INTP signal on multiple pins. Serialize operations per object.
    Callbacks run in interrupt context and must not block, use floating point,
    or enable nested interrupts. */
 
@@ -42,7 +44,7 @@ void        INTP_InitConfig ( INTP * this );
 void        INTP_Constructor( INTP * this, uint8 port, uint8 pin, uint8 intpChannel, uint16 icuChannel );
 INTP_Result INTP_Initialize ( INTP * this );
 INTP_Result INTP_SetSense   ( INTP * this, ICU_ExternalSense sense );
-INTP_Result INTP_SetCallback( INTP * this, ICU_Callback callback );
+INTP_Result INTP_SetCallback( INTP * this, ICU_Callback callback, void * context );
 INTP_Result INTP_Enable     ( INTP * this );
 INTP_Result INTP_Disable    ( INTP * this );
 
