@@ -1,50 +1,44 @@
-param(
-    [switch]$Test,
-    [switch]$WindowTest
-)
+param([switch]$Test)
 
 $ErrorActionPreference = 'Stop'
-$runtime = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full'
-if ($runtime.Release -lt 528040) {
-    throw '.NET Framework 4.8 or later is required.'
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+if (-not (Test-Path -LiteralPath $vswhere)) {
+    throw 'Visual Studio or Build Tools with the C++ workload is required.'
 }
-$framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-if (-not (Test-Path -LiteralPath (Join-Path $framework 'csc.exe'))) {
-    $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319'
-}
-$compiler = Join-Path $framework 'csc.exe'
-if (-not (Test-Path -LiteralPath $compiler)) {
-    throw '.NET Framework 4.8 or later is required. Install it before building.'
+$vcvars = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Auxiliary\Build\vcvars64.bat' | Select-Object -First 1
+if (-not $vcvars) {
+    throw 'Visual Studio C++ x64 build tools were not found.'
 }
 
-$output = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'build\ProfilerMonitor'
-New-Item -ItemType Directory -Path $output -Force | Out-Null
-$sources = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' | ForEach-Object { $_.FullName })
-$options = @('/nologo', '/langversion:5', '/warn:4', '/warnaserror+', '/optimize+', '/platform:anycpu')
-foreach ($assembly in @('System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll')) {
-    $options += '/reference:' + (Join-Path $framework $assembly)
+$cmakeCommand = Get-Command cmake.exe -ErrorAction SilentlyContinue
+if ($cmakeCommand) {
+    $cmake = $cmakeCommand.Source
+} else {
+    $cmake = Join-Path $env:USERPROFILE '.renesas\platform\cmake\4.4.2\cmake-4.4.2-windows-x86_64\bin\cmake.exe'
 }
-
-$executable = Join-Path $output 'ProfilerMonitor.exe'
-& $compiler @options '/target:winexe' ("/out:$executable") @sources
+if (-not (Test-Path -LiteralPath $cmake)) {
+    throw 'CMake 3.16 or later is required on PATH.'
+}
+$ninjaCommand = Get-Command ninja.exe -ErrorAction SilentlyContinue
+if ($ninjaCommand) {
+    $ninja = $ninjaCommand.Source
+} else {
+    $ninja = Join-Path $env:USERPROFILE '.renesas\platform\ninja-build\ninja.exe'
+}
+if (-not (Test-Path -LiteralPath $ninja)) {
+    throw 'Ninja is required on PATH.'
+}
+$ctest = Join-Path (Split-Path $cmake -Parent) 'ctest.exe'
+if ($Test -and -not (Test-Path -LiteralPath $ctest)) {
+    throw 'ctest.exe was not found beside cmake.exe.'
+}
+$output = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'build\ProfilerMonitorNative'
+$command = 'call "{0}" >nul && "{1}" -S "{2}" -B "{3}" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_MAKE_PROGRAM={4}" && "{1}" --build "{3}"' -f $vcvars, $cmake, $PSScriptRoot, $output, $ninja
+if ($Test) {
+    $command += ' && "{0}" --test-dir "{1}" --output-on-failure' -f $ctest, $output
+}
+& $env:ComSpec /d /s /c $command
 if ($LASTEXITCODE -ne 0) {
-    throw 'Profiler Monitor compilation failed.'
+    throw 'Profiler Monitor build or tests failed.'
 }
-Write-Output "Built: $executable"
-
-if ($Test -or $WindowTest) {
-    $testExecutable = Join-Path $output 'ProfilerMonitor.Tests.exe'
-    $testSource = Join-Path $PSScriptRoot 'tests\ProfilerMonitorTests.cs'
-    & $compiler @options '/target:exe' '/main:MinepyonRT.ProfilerMonitor.Tests.Program' ("/out:$testExecutable") @sources $testSource
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Profiler Monitor test compilation failed.'
-    }
-    if ($WindowTest) {
-        & $testExecutable '--window'
-    } else {
-        & $testExecutable
-    }
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Profiler Monitor tests failed.'
-    }
-}
+Write-Output "Built: $(Join-Path $output 'ProfilerMonitor.exe')"

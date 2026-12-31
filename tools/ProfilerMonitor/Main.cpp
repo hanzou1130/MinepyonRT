@@ -1,0 +1,515 @@
+#include "ProfilerProtocol.h"
+#include "SerialReceiver.h"
+
+#include <windows.h>
+#include <commctrl.h>
+#include <shellapi.h>
+
+#include <algorithm>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace
+{
+constexpr int IdPorts = 100;
+constexpr int IdBaud = 101;
+constexpr int IdRefresh = 102;
+constexpr int IdConnect = 103;
+constexpr int IdDisconnect = 104;
+constexpr UINT_PTR TimerId = 1;
+constexpr std::size_t MaximumQueuedLines = 1024;
+constexpr std::size_t MaximumLogCharacters = 65536;
+
+struct Message
+{
+    enum class Kind { Line, Warning, Error } kind;
+    std::string text;
+};
+
+struct App
+{
+    HWND window = nullptr;
+    HWND portsLabel = nullptr;
+    HWND baudLabel = nullptr;
+    HWND ports = nullptr;
+    HWND baud = nullptr;
+    HWND refresh = nullptr;
+    HWND connect = nullptr;
+    HWND disconnect = nullptr;
+    HWND status = nullptr;
+    HWND reportTime = nullptr;
+    HWND rates = nullptr;
+    HWND log = nullptr;
+    HWND warning = nullptr;
+    HFONT font = nullptr;
+    SerialReceiver serial;
+    profiler::Parser parser;
+    profiler::Report report;
+    std::mutex mutex;
+    std::deque<Message> queue;
+    unsigned long long dropped = 0;
+    unsigned long long reports = 0;
+    ULONGLONG updated = 0;
+    bool hasReport = false;
+    bool demo = false;
+    unsigned demoTick = 0;
+    unsigned timerTick = 0;
+    std::wstring connection;
+    std::wstring logText;
+
+    void Queue(Message::Kind kind, const std::string& text)
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (queue.size() == MaximumQueuedLines)
+        {
+            queue.pop_front();
+            ++dropped;
+        }
+        queue.push_back({kind, text});
+    }
+
+    void AppendLog(const std::wstring& text)
+    {
+        logText += text + L"\r\n";
+        if (logText.size() > MaximumLogCharacters)
+        {
+            logText.erase(0, logText.size() - MaximumLogCharacters);
+        }
+        SetWindowTextW(log, logText.c_str());
+        SendMessageW(log, EM_SETSEL, logText.size(), logText.size());
+        SendMessageW(log, EM_SCROLLCARET, 0, 0);
+    }
+
+    void Warn(const std::wstring& text)
+    {
+        SetWindowTextW(warning, text.c_str());
+        AppendLog(L"[warning] " + text);
+    }
+
+    void ResetSession()
+    {
+        parser.Reset();
+        report = {};
+        hasReport = false;
+        updated = 0;
+        reports = 0;
+        SetWindowTextW(reportTime, L"Last report: --");
+        SetWindowTextW(warning, L"");
+        SendMessageW(rates, LB_RESETCONTENT, 0, 0);
+        std::lock_guard<std::mutex> lock(mutex);
+        queue.clear();
+        dropped = 0;
+    }
+
+    void Controls()
+    {
+        const bool available = !serial.IsOpen() && !demo;
+        EnableWindow(ports, available);
+        EnableWindow(baud, available);
+        EnableWindow(refresh, available);
+        EnableWindow(connect, available && SendMessageW(ports, CB_GETCURSEL, 0, 0) != CB_ERR);
+        EnableWindow(disconnect, serial.IsOpen());
+    }
+
+    void Refresh()
+    {
+        wchar_t selected[128]{};
+        GetWindowTextW(ports, selected, static_cast<int>(std::size(selected)));
+        SendMessageW(ports, CB_RESETCONTENT, 0, 0);
+        HKEY key = nullptr;
+        LONG result = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DEVICEMAP\\SERIALCOMM",
+                                    0, KEY_QUERY_VALUE, &key);
+        if (result == ERROR_FILE_NOT_FOUND)
+        {
+            Controls();
+            return;
+        }
+        if (result != ERROR_SUCCESS)
+        {
+            Warn(L"COM port enumeration failed: " + WindowsError(static_cast<DWORD>(result)));
+            Controls();
+            return;
+        }
+        std::vector<std::wstring> found;
+        for (DWORD i = 0;; ++i)
+        {
+            wchar_t name[256]{};
+            wchar_t value[256]{};
+            DWORD nameLength = static_cast<DWORD>(std::size(name));
+            DWORD bytes = sizeof(value);
+            DWORD type = 0;
+            result = RegEnumValueW(key, i, name, &nameLength, nullptr, &type,
+                                   reinterpret_cast<BYTE*>(value), &bytes);
+            if (result == ERROR_NO_MORE_ITEMS)
+            {
+                break;
+            }
+            if (result != ERROR_SUCCESS)
+            {
+                Warn(L"COM port enumeration failed: " + WindowsError(static_cast<DWORD>(result)));
+                break;
+            }
+            if (type == REG_SZ && bytes >= sizeof(wchar_t) && bytes <= sizeof(value))
+            {
+                value[std::size(value) - 1] = L'\0';
+                found.emplace_back(value);
+            }
+        }
+        RegCloseKey(key);
+        std::sort(found.begin(), found.end());
+        found.erase(std::unique(found.begin(), found.end()), found.end());
+        for (const auto& name : found)
+        {
+            SendMessageW(ports, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
+        }
+        LRESULT selection = SendMessageW(ports, CB_FINDSTRINGEXACT, static_cast<WPARAM>(-1),
+                                         reinterpret_cast<LPARAM>(selected));
+        if (selection == CB_ERR && !found.empty()) selection = 0;
+        if (selection != CB_ERR) SendMessageW(ports, CB_SETCURSEL, selection, 0);
+        Controls();
+    }
+
+    void Connect()
+    {
+        wchar_t port[128]{};
+        wchar_t rate[32]{};
+        GetWindowTextW(ports, port, static_cast<int>(std::size(port)));
+        GetWindowTextW(baud, rate, static_cast<int>(std::size(rate)));
+        if (port[0] == L'\0') return;
+        std::wstring failure;
+        ResetSession();
+        if (!serial.Open(port, static_cast<unsigned>(std::wcstoul(rate, nullptr, 10)),
+                         [this](const std::string& line) { Queue(Message::Kind::Line, line); },
+                         [this](const std::string& text) { Queue(Message::Kind::Warning, text); },
+                         [this](const std::string& text) { Queue(Message::Kind::Error, text); },
+                         failure))
+        {
+            Warn(L"Connection failed: " + failure);
+            Controls();
+            return;
+        }
+        connection = std::wstring(port) + L" | " + rate + L" bps | 8N1";
+        Controls();
+    }
+
+    void Disconnect()
+    {
+        serial.Close();
+        ResetSession();
+        Controls();
+    }
+
+    void Apply(profiler::Report value)
+    {
+        report = std::move(value);
+        hasReport = true;
+        updated = GetTickCount64();
+        ++reports;
+        const LRESULT top = SendMessageW(rates, LB_GETTOPINDEX, 0, 0);
+        SendMessageW(rates, LB_RESETCONTENT, 0, 0);
+        for (std::size_t i = 0; i < report.threads.size() + 2; ++i)
+        {
+            SendMessageW(rates, LB_ADDSTRING, 0, 0);
+        }
+        if (top != LB_ERR) SendMessageW(rates, LB_SETTOPINDEX, static_cast<WPARAM>(top), 0);
+        SYSTEMTIME now{};
+        GetLocalTime(&now);
+        wchar_t label[160];
+        swprintf_s(label, L"Last report: %02u:%02u:%02u | Reports: %llu | Tick samples; ISR time not measured",
+                   now.wHour, now.wMinute, now.wSecond, reports);
+        SetWindowTextW(reportTime, label);
+        InvalidateRect(rates, nullptr, TRUE);
+    }
+
+    void DemoReport()
+    {
+        ++demoTick;
+        profiler::Report next;
+        next.threads = {500U + (demoTick % 20U) * 100U, 1000U + (demoTick % 30U) * 100U};
+        next.cpu = next.threads[0] + next.threads[1];
+        next.idle = 10000U - next.cpu;
+        for (std::size_t i = 0; i < next.threads.size(); ++i)
+        {
+            char text[64];
+            sprintf_s(text, "Thread%02zu: %u.%02u%%", i, next.threads[i] / 100U, next.threads[i] % 100U);
+            Queue(Message::Kind::Line, text);
+        }
+        for (const auto& item : {std::pair<const char*, unsigned>{"Idle", next.idle}, {"CPU", next.cpu}})
+        {
+            char text[64];
+            sprintf_s(text, "%s: %u.%02u%%", item.first, item.second / 100U, item.second % 100U);
+            Queue(Message::Kind::Line, text);
+        }
+    }
+
+    void Process()
+    {
+        std::deque<Message> messages;
+        unsigned long long lost;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            messages.swap(queue);
+            lost = dropped;
+            dropped = 0;
+        }
+        if (lost != 0)
+        {
+            parser.Reset();
+            Warn(L"Receive backlog: " + std::to_wstring(lost) + L" lines dropped; resynchronizing.");
+        }
+        bool failed = false;
+        for (const auto& message : messages)
+        {
+            const std::wstring text(message.text.begin(), message.text.end());
+            if (message.kind == Message::Kind::Line)
+            {
+                AppendLog(text);
+                auto result = parser.PushLine(message.text);
+                if (result) Apply(std::move(*result));
+            }
+            else
+            {
+                parser.Reset();
+                Warn(text);
+                if (message.kind == Message::Kind::Error) failed = true;
+            }
+        }
+        if (failed)
+        {
+            serial.Close();
+            parser.Reset();
+            hasReport = false;
+            updated = 0;
+            SendMessageW(rates, LB_RESETCONTENT, 0, 0);
+            Controls();
+        }
+        std::wstring text = L"Disconnected - select a COM port (8N1, no flow control).";
+        if (serial.IsOpen() || demo)
+        {
+            text = connection;
+            if (updated == 0) text += L" | Waiting for a complete report...";
+            else if (GetTickCount64() - updated > 3000U)
+                text += L" | STALE: " + std::to_wstring((GetTickCount64() - updated) / 1000U)
+                    + L" s without a complete report";
+            else text += L" | Receiving";
+        }
+        SetWindowTextW(status, text.c_str());
+    }
+};
+
+HWND Control(HWND parent, const wchar_t* type, const wchar_t* text, DWORD style, int id)
+{
+    return CreateWindowExW(0, type, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 0, 0,
+                           parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+                           GetModuleHandleW(nullptr), nullptr);
+}
+
+void Layout(App& app, int width, int height)
+{
+    const int margin = 14;
+    const int inner = std::max(400, width - margin * 2);
+    int x = margin;
+    MoveWindow(app.portsLabel, x, 16, 62, 22, TRUE); x += 65;
+    MoveWindow(app.ports, x, 12, 105, 300, TRUE); x += 112;
+    MoveWindow(app.baudLabel, x, 16, 40, 22, TRUE); x += 43;
+    MoveWindow(app.baud, x, 12, 120, 300, TRUE); x += 127;
+    MoveWindow(app.refresh, x, 12, 80, 27, TRUE); x += 87;
+    MoveWindow(app.connect, x, 12, 80, 27, TRUE); x += 87;
+    MoveWindow(app.disconnect, x, 12, 100, 27, TRUE);
+    MoveWindow(app.status, margin, 47, inner, 23, TRUE);
+    MoveWindow(app.reportTime, margin, 73, inner, 23, TRUE);
+    const int body = std::max(200, height - 150);
+    const int ratesHeight = body * 55 / 100;
+    MoveWindow(app.rates, margin, 100, inner, ratesHeight, TRUE);
+    MoveWindow(app.log, margin, 105 + ratesHeight, inner, body - ratesHeight - 5, TRUE);
+    MoveWindow(app.warning, margin, height - 40, inner, 28, TRUE);
+}
+
+void DrawRate(App& app, const DRAWITEMSTRUCT& item)
+{
+    if (item.itemID == static_cast<UINT>(-1) || !app.hasReport) return;
+    const std::size_t index = item.itemID;
+    if (index >= app.report.threads.size() + 2) return;
+    const unsigned rate = index == 0 ? app.report.cpu : index == 1 ? app.report.idle
+        : app.report.threads[index - 2];
+    wchar_t label[32];
+    if (index == 0) wcscpy_s(label, L"CPU");
+    else if (index == 1) wcscpy_s(label, L"Idle");
+    else swprintf_s(label, L"Thread%02zu", index - 2);
+    FillRect(item.hDC, &item.rcItem, reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1));
+    SetBkMode(item.hDC, TRANSPARENT);
+    RECT text = item.rcItem;
+    text.left += 8;
+    text.right = text.left + 105;
+    DrawTextW(item.hDC, label, -1, &text, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    RECT bar = item.rcItem;
+    bar.left += 120;
+    bar.right -= 85;
+    bar.top += 7;
+    bar.bottom -= 7;
+    FillRect(item.hDC, &bar, reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1));
+    RECT fill = bar;
+    fill.right = fill.left + static_cast<LONG>((bar.right - bar.left) * rate / 10000U);
+    HBRUSH brush = CreateSolidBrush(RGB(32, 132, 198));
+    if (brush != nullptr)
+    {
+        FillRect(item.hDC, &fill, brush);
+        DeleteObject(brush);
+    }
+    wchar_t value[32];
+    swprintf_s(value, L"%u.%02u%%", rate / 100U, rate % 100U);
+    text = item.rcItem;
+    text.left = text.right - 80;
+    text.right -= 8;
+    DrawTextW(item.hDC, value, -1, &text, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+}
+
+LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    auto* app = reinterpret_cast<App*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (message == WM_NCCREATE)
+    {
+        app = static_cast<App*>(reinterpret_cast<CREATESTRUCTW*>(lParam)->lpCreateParams);
+        app->window = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(app));
+    }
+    if (app == nullptr) return DefWindowProcW(hwnd, message, wParam, lParam);
+    switch (message)
+    {
+    case WM_CREATE:
+    {
+        app->font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+        app->portsLabel = Control(hwnd, L"STATIC", L"COM port", 0, 0);
+        app->baudLabel = Control(hwnd, L"STATIC", L"Baud", 0, 0);
+        app->ports = Control(hwnd, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, IdPorts);
+        app->baud = Control(hwnd, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, IdBaud);
+        app->refresh = Control(hwnd, L"BUTTON", L"Refresh", BS_PUSHBUTTON | WS_TABSTOP, IdRefresh);
+        app->connect = Control(hwnd, L"BUTTON", L"Connect", BS_PUSHBUTTON | WS_TABSTOP, IdConnect);
+        app->disconnect = Control(hwnd, L"BUTTON", L"Disconnect", BS_PUSHBUTTON | WS_TABSTOP, IdDisconnect);
+        app->status = Control(hwnd, L"STATIC", L"", 0, 0);
+        app->reportTime = Control(hwnd, L"STATIC", L"Last report: --", 0, 0);
+        app->rates = Control(hwnd, L"LISTBOX", L"", LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT
+                             | WS_VSCROLL | WS_BORDER, 0);
+        app->log = Control(hwnd, L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL
+                           | ES_AUTOHSCROLL | WS_VSCROLL | WS_HSCROLL | WS_BORDER, 0);
+        app->warning = Control(hwnd, L"STATIC", L"", 0, 0);
+        for (HWND child : {app->portsLabel, app->baudLabel, app->ports, app->baud,
+                           app->refresh, app->connect, app->disconnect,
+                           app->status, app->reportTime, app->rates, app->log, app->warning})
+        {
+            if (child == nullptr) return -1;
+            SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(app->font), TRUE);
+        }
+        SendMessageW(app->rates, LB_SETITEMHEIGHT, 0, 34);
+        SendMessageW(app->log, EM_SETLIMITTEXT, MaximumLogCharacters, 0);
+        for (const wchar_t* rate : {L"115200", L"460800", L"921600", L"1000000", L"3000000"})
+            SendMessageW(app->baud, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(rate));
+        SendMessageW(app->baud, CB_SETCURSEL, 4, 0);
+        if (app->demo)
+        {
+            app->connection = L"DEMO - no serial port is open";
+            app->DemoReport();
+        }
+        else app->Refresh();
+        app->Controls();
+        if (SetTimer(hwnd, TimerId, 100, nullptr) == 0)
+        {
+            MessageBoxW(hwnd, WindowsError(GetLastError()).c_str(), L"Timer error", MB_OK | MB_ICONERROR);
+            return -1;
+        }
+        return 0;
+    }
+    case WM_SIZE:
+        Layout(*app, LOWORD(lParam), HIWORD(lParam));
+        return 0;
+    case WM_GETMINMAXINFO:
+        reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize = {700, 500};
+        return 0;
+    case WM_COMMAND:
+        if (LOWORD(wParam) == IdRefresh && HIWORD(wParam) == BN_CLICKED) app->Refresh();
+        else if (LOWORD(wParam) == IdConnect && HIWORD(wParam) == BN_CLICKED) app->Connect();
+        else if (LOWORD(wParam) == IdDisconnect && HIWORD(wParam) == BN_CLICKED) app->Disconnect();
+        else if (LOWORD(wParam) == IdPorts && HIWORD(wParam) == CBN_SELCHANGE) app->Controls();
+        return 0;
+    case WM_DRAWITEM:
+        if (reinterpret_cast<DRAWITEMSTRUCT*>(lParam)->hwndItem == app->rates)
+        {
+            DrawRate(*app, *reinterpret_cast<DRAWITEMSTRUCT*>(lParam));
+            return TRUE;
+        }
+        break;
+    case WM_TIMER:
+        if (app->demo && (++app->timerTick % 10U) == 0U) app->DemoReport();
+        app->Process();
+        return 0;
+    case WM_DESTROY:
+        KillTimer(hwnd, TimerId);
+        app->serial.Close();
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+}
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
+{
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv == nullptr)
+    {
+        MessageBoxW(nullptr, WindowsError(GetLastError()).c_str(), L"Command line error", MB_OK | MB_ICONERROR);
+        return 1;
+    }
+    const bool valid = argc == 1 || (argc == 2 && std::wstring(argv[1]) == L"--demo");
+    const bool demo = argc == 2 && valid;
+    LocalFree(argv);
+    if (!valid)
+    {
+        MessageBoxW(nullptr, L"Usage: ProfilerMonitor.exe [--demo]", L"Profiler Monitor", MB_OK | MB_ICONERROR);
+        return 2;
+    }
+    WNDCLASSEXW cls{};
+    cls.cbSize = sizeof(cls);
+    cls.lpfnWndProc = WindowProc;
+    cls.hInstance = instance;
+    cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    cls.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+    cls.lpszClassName = L"MinepyonRTProfilerMonitor";
+    if (!RegisterClassExW(&cls))
+    {
+        MessageBoxW(nullptr, WindowsError(GetLastError()).c_str(), L"Window class error", MB_OK | MB_ICONERROR);
+        return 1;
+    }
+    App app;
+    app.demo = demo;
+    HWND window = CreateWindowExW(0, cls.lpszClassName,
+        demo ? L"MinepyonRT Profiler Monitor [DEMO]" : L"MinepyonRT Profiler Monitor",
+        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 960, 760,
+        nullptr, nullptr, instance, &app);
+    if (window == nullptr)
+    {
+        MessageBoxW(nullptr, WindowsError(GetLastError()).c_str(), L"Window creation error", MB_OK | MB_ICONERROR);
+        return 1;
+    }
+    ShowWindow(window, show);
+    UpdateWindow(window);
+    MSG message;
+    BOOL result;
+    while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0)
+    {
+        if (!IsDialogMessageW(window, &message))
+        {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    }
+    if (result == -1)
+    {
+        MessageBoxW(nullptr, WindowsError(GetLastError()).c_str(), L"Message loop error", MB_OK | MB_ICONERROR);
+        return 1;
+    }
+    return static_cast<int>(message.wParam);
+}
