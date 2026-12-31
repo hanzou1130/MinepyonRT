@@ -8,6 +8,13 @@
 #include "Kernel.h"
 #include "PORT.h"
 
+typedef struct
+{
+    PORT base;
+    PORT_Level level;
+    uint32 result;
+} TestPort;
+
 static union
 {
     uint32 words[ 0x4C40 / 4 ];
@@ -17,6 +24,8 @@ static uint8 intc1[ 64 ];
 static uint8 intc2[ 358 * 2 ];
 static uint8 fcla[ 14 * 4 ];
 static uint32 mockPsw;
+static uint32 archLocks;
+static uint8 portLocked;
 static uint32 callbackCount;
 static void * callbackContext;
 static uint32 failCount;
@@ -67,29 +76,51 @@ static volatile uint8 * IcuReg8( uint32 address )
 #include "../src/MCAL/PORT/PORT.c"
 #include "../src/MCAL/ICU/ICU.c"
 #include "../src/MCAL/INTP/INTP.c"
+#include "../src/Kernel/Interrupt.c"
 
 /*-------------------------------------------------------------------------------------------------
-    Kernel_ArchLock
+    MutexLock
 -------------------------------------------------------------------------------------------------*/
-uint32 Kernel_ArchLock( void )
+uint32 MutexLock( Mutex *mutex )
+{
+    assert( mutex == &portMutex && mockPsw == 0U && portLocked == 0U );
+    portLocked = 1U;
+    return KERNEL_OK;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    MutexUnlock
+-------------------------------------------------------------------------------------------------*/
+uint32 MutexUnlock( Mutex *mutex )
+{
+    assert( mutex == &portMutex && mockPsw == 0U && portLocked != 0U );
+    portLocked = 0U;
+    return KERNEL_OK;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Kernel_ArchDisable
+-------------------------------------------------------------------------------------------------*/
+uint32 Kernel_ArchDisable( void )
 {
     uint32 previous = mockPsw;
+    archLocks++;
     mockPsw |= 0x20U;
     return previous;
 }
 
 /*-------------------------------------------------------------------------------------------------
-    Kernel_ArchUnlock
+    Kernel_ArchRestore
 -------------------------------------------------------------------------------------------------*/
-void Kernel_ArchUnlock( uint32 psw )
+void Kernel_ArchRestore( uint32 psw )
 {
     mockPsw = psw;
 }
 
 /*-------------------------------------------------------------------------------------------------
-    KernelFail
+    Kernel_Fail
 -------------------------------------------------------------------------------------------------*/
-void KernelFail( void )
+void Kernel_Fail( void )
 {
     failCount ++;
     if ( failJumpActive != 0U )
@@ -108,6 +139,136 @@ static void Callback( void * context )
 }
 
 /*-------------------------------------------------------------------------------------------------
+    TestNestedInterrupts
+-------------------------------------------------------------------------------------------------*/
+static void TestNestedInterrupts( void )
+{
+    uint32 psw;
+    uint32 failures = failCount;
+
+    Kernel_InterruptReset( );
+    mockPsw = 0x40U;
+    psw = Kernel_DI( );
+    assert( psw == 0x40U && mockPsw == 0x60U );
+    assert( Kernel_WereInterruptsDisabled( psw ) == 0U );
+    psw = Kernel_DI( );
+    assert( psw == 0x60U );
+    assert( Kernel_WereInterruptsDisabled( psw ) != 0U );
+    Kernel_EI( );
+    assert( mockPsw == 0x60U );
+    Kernel_EI( );
+    assert( mockPsw == 0x40U );
+
+    mockPsw = 0xA5U;
+    Kernel_DI( );
+    Kernel_DI( );
+    Kernel_EI( );
+    Kernel_EI( );
+    assert( mockPsw == 0xA5U );
+
+    mockPsw = 0x40U;
+    Kernel_DI( );
+    psw = Kernel_InterruptPrepareSwitch( );
+    assert( psw == 0x40U && mockPsw == 0x60U );
+    Kernel_ArchRestore( psw );
+    Kernel_DI( );
+    Kernel_EI( );
+    assert( mockPsw == 0x40U );
+
+    Kernel_EI( );
+    assert( failCount == failures + 1U );
+    Kernel_DI( );
+    Kernel_DI( );
+    Kernel_InterruptPrepareSwitch( );
+    assert( failCount == failures + 2U && mockPsw == 0x60U );
+    Kernel_EI( );
+    Kernel_EI( );
+    assert( mockPsw == 0x40U );
+
+    Kernel_DI( );
+    interruptDepth = 0xFFFFFFFFUL;
+    Kernel_DI( );
+    assert( failCount == failures + 3U && interruptDepth == 0xFFFFFFFFUL );
+    Kernel_InterruptReset( );
+    mockPsw = 0U;
+    archLocks = 0U;
+    failCount = failures;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TestPortWrite
+-------------------------------------------------------------------------------------------------*/
+static uint32 TestPortWrite( PORT *this, PORT_Level level )
+{
+    TestPort *port = ( TestPort * )this;
+
+    if ( port->result == PORT_RESULT_OK )
+    {
+        port->level = level;
+    }
+    return port->result;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TestPortRead
+-------------------------------------------------------------------------------------------------*/
+static uint32 TestPortRead( PORT *this, PORT_Level *level )
+{
+    TestPort *port = ( TestPort * )this;
+
+    if ( port->result == PORT_RESULT_OK )
+    {
+        *level = port->level;
+    }
+    return port->result;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TestVirtualPorts
+-------------------------------------------------------------------------------------------------*/
+static void TestVirtualPorts( void )
+{
+    TestPort first;
+    TestPort second;
+    PORT hardware;
+    PORT invalid;
+    PORT_VMT vmt;
+    PORT_Level level = PORT_LEVEL_LOW;
+    uint32 failures = failCount;
+
+    PORT_Constructor( &first.base, 8U, 2U, PORT_OUTPUT );
+    PORT_Constructor( &second.base, 10U, 3U, PORT_OUTPUT );
+    assert( first.base.vmt == second.base.vmt );
+    vmt = *first.base.vmt;
+    vmt.Write = TestPortWrite;
+    vmt.Read = TestPortRead;
+    first.base.vmt = &vmt;
+    second.base.vmt = &vmt;
+    first.level = PORT_LEVEL_LOW;
+    first.result = PORT_RESULT_OK;
+    second.level = PORT_LEVEL_LOW;
+    second.result = PORT_RESULT_OK;
+
+    assert( PORT_Write( &first.base, PORT_LEVEL_HIGH ) == PORT_RESULT_OK );
+    assert( PORT_Read( &first.base, &level ) == PORT_RESULT_OK && level == PORT_LEVEL_HIGH );
+    assert( PORT_Read( &second.base, &level ) == PORT_RESULT_OK && level == PORT_LEVEL_LOW );
+    first.result = PORT_RESULT_ERROR;
+    assert( PORT_Write( &first.base, PORT_LEVEL_LOW ) == PORT_RESULT_ERROR );
+    assert( first.level == PORT_LEVEL_HIGH );
+    assert( PORT_Read( &first.base, &level ) == PORT_RESULT_ERROR && level == PORT_LEVEL_LOW );
+    assert( REG32( 0xFFC10120UL ) == 0UL );
+
+    PORT_Constructor( &hardware, 0U, 2U, PORT_OUTPUT );
+    assert( hardware.vmt->SetDrive( &hardware, PORT_DRIVE_HIGH ) == PORT_RESULT_OK );
+    assert( ( REG32( 0xFFC14600UL ) & 4UL ) != 0UL );
+    assert( hardware.vmt->SetDrive( &hardware, PORT_DRIVE_NORMAL ) == PORT_RESULT_OK );
+    assert( ( REG32( 0xFFC14600UL ) & 4UL ) == 0UL );
+    PORT_Constructor( &invalid, 255U, 255U, PORT_OUTPUT );
+    assert( PORT_Read( &invalid, &level ) == PORT_RESULT_INVALID );
+    assert( failCount == failures + 1U );
+}
+
+/*-------------------------------------------------------------------------------------------------
     main
 -------------------------------------------------------------------------------------------------*/
 int main( void )
@@ -118,9 +279,11 @@ int main( void )
     uint8 sense;
     uint16 i;
 
+    TestNestedInterrupts( );
     memset( & portRegisters, 0, sizeof( portRegisters ) );
     memset( intc1, 0x8FU, sizeof( intc1 ) );
     memset( intc2, 0x8FU, sizeof( intc2 ) );
+    TestVirtualPorts( );
     for ( i = 1U; i < sizeof( intc1 ); i += 2U )
     {
         intc1[ i ] = 0U;
@@ -151,6 +314,13 @@ int main( void )
     assert( PORT_Read( & port, & level ) == PORT_RESULT_OK && level == PORT_LEVEL_HIGH );
     assert( PORT_Toggle( & port ) == PORT_RESULT_OK );
     assert( REG16( 0xFFC10720UL ) == 4U );
+    assert( archLocks == 0U && portLocked == 0U );
+
+    assert( ICU_IsRegistered( 18U ) == 0U );
+    assert( ICU_SetCallback( 18U, Callback, NULL ) == ICU_RESULT_OK );
+    assert( ICU_GetContext( 18U ) == NULL && ICU_IsRegistered( 18U ) != 0U );
+    assert( ICU_SetCallback( 18U, NULL, NULL ) == ICU_RESULT_OK );
+    assert( ICU_IsRegistered( 18U ) == 0U );
 
     assert( ICU_Enable( 37U ) == ICU_RESULT_INVALID );
     assert( ICU_SetCallback( ICU_KERNEL_TICK_CHANNEL, Callback, NULL ) == ICU_RESULT_RESERVED );
@@ -210,7 +380,7 @@ int main( void )
     REG16( 0xFFC14400UL ) |= 2U;
     INTP_Constructor( & input, 0U, 1U, 0U, 37U );
     assert( INTP_Initialize( & input ) == INTP_RESULT_ERROR );
-    assert( input.initialized == 0U && ( intc2[ 74 ] & 0x80U ) != 0U );
+    assert( ( intc2[ 74 ] & 0x80U ) != 0U );
 
     failJumpActive = 1U;
     if ( setjmp( failJump ) == 0 )

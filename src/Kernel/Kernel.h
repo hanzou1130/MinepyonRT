@@ -13,33 +13,25 @@
     include
 -------------------------------------------------------------------------------------------------*/
 #include "type.h"
+#include "Kernel_Event.h"
+#include "Debug.h"
+#include "LCD2004.h"
+#include "RIIC.h"
+#include "RLIN3.h"
 
 /*-------------------------------------------------------------------------------------------------
     define
 -------------------------------------------------------------------------------------------------*/
-#define KERNEL_MAX_THREADS      32U
+#define KERNEL_MAX_THREADS      16U
 #define KERNEL_PRIORITY_LEVELS   4U /* Priorities 0 to 3; 0 is highest. */
 #ifndef KERNEL_TIME_SLICE_MS
 #define KERNEL_TIME_SLICE_MS     4U
 #endif
 
 /*-------------------------------------------------------------------------------------------------
-    Kernel_Thread
+    Thread
 -------------------------------------------------------------------------------------------------*/
-typedef void ( *Kernel_Thread )( void );
-
-/*-------------------------------------------------------------------------------------------------
-    Kernel_Event
--------------------------------------------------------------------------------------------------*/
-struct TCB;
-struct RLIN3;
-struct RIIC;
-typedef struct
-{
-    struct TCB * volatile waitersHead;
-    struct TCB * volatile waitersTail;
-    volatile uint8        signaled;
-} Kernel_Event;
+typedef void ( *Thread )( void );
 
 /*-------------------------------------------------------------------------------------------------
     result
@@ -59,41 +51,31 @@ enum
 /*-------------------------------------------------------------------------------------------------
     API
 -------------------------------------------------------------------------------------------------*/
-/* Initialize the kernel and the required event before main starts.
-   Event pointers passed to the kernel API must be valid. */
-void    Kernel_Constructor          ( Kernel_Event * event );
-/* Entry must be a valid thread function. */
-uint32  Kernel_Create               ( Kernel_Thread entry , uint8 priority );
-/* Entry must be a valid thread function. Create before KernelStart;
-   at least one thread must be created normally.
-   Release all deferred threads from a running thread with interrupts enabled. */
-uint32  Kernel_CreateDeferred       ( Kernel_Thread entry , uint8 priority );
-uint32  Kernel_ReleaseDeferred      ( void );
-uint32  KernelStart                 ( void );
-uint32  Kernel_Wait                 ( uint32 ticks );
-/* Arm INTP6 with STBC_ArmDeepstop before calling. DeepSTOP restarts from reset. */
-void     Kernel_Deepstop            ( struct RLIN3 * serial, struct RIIC * riic );
-void     Kernel_Wakeup              ( struct RLIN3 * serial, struct RIIC * riic );
-uint32  Kernel_GetTicks             ( void );
-/* True only in a running non-idle thread with interrupts enabled. */
-uint8   Kernel_IsThreadContext      ( void );
-/* Stop and restart the kernel-owned LED timer from thread context. Restart
-   begins a new timer period; it does not restore the previous phase. */
-uint32  Kernel_StopLedTimer         ( void );
-uint32  Kernel_ResumeLedTimer       ( void );
-void    KernelFail                  ( void );
-void    KernelAbort                 ( void );
-/* Initialize before use. Wait is thread-only; timeout 0 waits indefinitely.
-   SignalFromISR wakes one waiter; a higher-priority waiter preempts on ISR exit. */
-void    Kernel_EventInit            ( Kernel_Event * event );
-uint32  Kernel_EventReset           ( Kernel_Event * event );
-uint32  Kernel_EventWait            ( Kernel_Event * event, uint32 timeoutTicks );
-uint32  Kernel_EventSignalFromISR   ( Kernel_Event * event );
+void    Kernel_Constructor          ( Kernel_Event *event );
+void    Kernel_Destructor           ( void );
+void    Kernel_Configure( RLIN3 *serial, Debug *debug,
+                          RIIC *lcdBus, LCD2004 *lcd,
+                          void ( *transmit )( const char *text ),
+                          void ( *receive )( const char *text ), Thread deepstop );
 
-void     Kernel_ArchInitFrame       ( uint32 * frame );
-void     Kernel_ArchStart           ( uint32 * frame );
-uint32   Kernel_ArchLock            ( void );
-void     Kernel_ArchUnlock          ( uint32 psw );
-void     Kernel_Yield               ( uint32 psw );
+uint32  Kernel_CreateThread         ( Thread entry , uint8 priority );
+uint32  Kernel_Start                ( void );
+uint32  Kernel_Wait                 ( uint32 ticks );
+void    Kernel_Deepstop             ( void );
+void    Kernel_Wakeup               ( void );
+uint32  Kernel_GetTicks             ( void );
+uint8   Kernel_IsRunning            ( void );
+uint8   Kernel_IsThreadContext      ( void );
+void    Kernel_Fail                  ( void );
+void    Kernel_Abort                 ( void );
+uint32  Kernel_DI                   ( void );
+void    Kernel_EI                   ( void );
+void    Kernel_EventInit            ( Kernel_Event *event );
+uint32  Kernel_EventReset           ( Kernel_Event *event );
+uint32  Kernel_EventWait            ( Kernel_Event *event , uint32 timeoutTicks );
+uint32  Kernel_EventSignalFromISR   ( Kernel_Event *event );
+void    Kernel_ArchInitFrame        ( uint32 *frame );
+void    Kernel_ArchStart            ( uint32 *frame );
+void    Kernel_Yield                ( void );
 
 #endif

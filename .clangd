@@ -1,14 +1,23 @@
 CompileFlags:
   Add:
     - -IC:/MinepyonRT/src
+    - -IC:/MinepyonRT/src/APP/ThreadADC
+    - -IC:/MinepyonRT/src/APP/ThreadENC
+    - -IC:/MinepyonRT/src/APP/ThreadINT
     - -IC:/MinepyonRT/src/Kernel
     - -IC:/MinepyonRT/src/Kernel/Debug
     - -IC:/MinepyonRT/src/Kernel/Mutex
+    - -IC:/MinepyonRT/src/Kernel/Profiler
     - -IC:/MinepyonRT/src/MCAL
+    - -IC:/MinepyonRT/src/MCAL/ADC
     - -IC:/MinepyonRT/src/MCAL/CGC
+    - -IC:/MinepyonRT/src/MCAL/CAN
+    - -IC:/MinepyonRT/src/MCAL/CSIG
+    - -IC:/MinepyonRT/src/MCAL/CSIH
+    - -IC:/MinepyonRT/src/MCAL/ENC
+    - -IC:/MinepyonRT/src/MCAL/Flash
     - -IC:/MinepyonRT/src/MCAL/ICU
     - -IC:/MinepyonRT/src/MCAL/INTP
-    - -IC:/MinepyonRT/src/MCAL/LED17
     - -IC:/MinepyonRT/src/MCAL/OSTM
     - -IC:/MinepyonRT/src/MCAL/PORT
     - -IC:/MinepyonRT/src/MCAL/RIIC
@@ -16,6 +25,7 @@ CompileFlags:
     - -IC:/MinepyonRT/src/MCAL/STBC
     - -IC:/MinepyonRT/src/MCAL/TAUJ
     - -IC:/MinepyonRT/src/VDI
+    - -IC:/MinepyonRT/src/VDI/LED
     - -Wno-main-return-type
 Diagnostics:
   Suppress:

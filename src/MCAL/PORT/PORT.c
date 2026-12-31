@@ -4,6 +4,7 @@
 #include    <stddef.h>
 #include    "type.h"
 #include    "Kernel.h"
+#include    "Mutex.h"
 #include    "PORT.h"
 
 /*-------------------------------------------------------------------------------------------------
@@ -29,18 +30,50 @@
 #define PORT_PPCMD      0x4C00UL
 
 /*-------------------------------------------------------------------------------------------------
+    prototype
+-------------------------------------------------------------------------------------------------*/
+static uint32 PORT_SetModeImpl           ( PORT *this, PORT_Mode mode );
+static uint32 PORT_SetDirectionImpl      ( PORT *this, uint8 dir );
+static uint32 PORT_SetPullupImpl         ( PORT *this, uint8 enable );
+static uint32 PORT_SetDriveImpl          ( PORT *this, PORT_DriveStrength strength );
+static uint32 PORT_SetFunctionImpl       ( PORT *this, uint8 functionNo );
+static uint32 PORT_SetInputBufferImpl    ( PORT *this, uint8 enable );
+static uint32 PORT_SetBidirectionImpl    ( PORT *this, uint8 enable );
+static uint32 PORT_SetPeripheralInputImpl( PORT *this, uint8 enable );
+static uint32 PORT_SetOpenDrainImpl      ( PORT *this, uint8 enable );
+static uint32 PORT_WriteImpl             ( PORT *this, PORT_Level level );
+static uint32 PORT_ReadImpl              ( PORT *this, PORT_Level *level );
+static uint32 PORT_ToggleImpl            ( PORT *this );
+
+/*-------------------------------------------------------------------------------------------------
     Object
 -------------------------------------------------------------------------------------------------*/
+static const PORT_VMT portVmt =
+{
+    PORT_SetModeImpl,
+    PORT_SetDirectionImpl,
+    PORT_SetPullupImpl,
+    PORT_SetDriveImpl,
+    PORT_SetFunctionImpl,
+    PORT_SetInputBufferImpl,
+    PORT_SetBidirectionImpl,
+    PORT_SetPeripheralInputImpl,
+    PORT_SetOpenDrainImpl,
+    PORT_WriteImpl,
+    PORT_ReadImpl,
+    PORT_ToggleImpl
+};
 static PORT ports[ 12 ][ PORT_PIN_MAX ];
+static Mutex portMutex = MUTEX_INITIALIZER;
 
 /*-------------------------------------------------------------------------------------------------
     PORT_CheckResult
 -------------------------------------------------------------------------------------------------*/
-static PORT_Result PORT_CheckResult( PORT_Result result )
+static uint32 PORT_CheckResult( uint32 result )
 {
     if ( result != PORT_RESULT_OK )
     {
-        KernelFail( );
+        Kernel_Fail( );
     }
     return result;
 }
@@ -120,9 +153,9 @@ static uint16 PORT_PeripheralInputMask( uint8 channel )
 -------------------------------------------------------------------------------------------------*/
 static uint8 PORT_Valid( const PORT * this )
 {
-    return ( uint8 )( this->initialized != 0U &&
-        this->pin < PORT_PIN_MAX &&
-        ( PORT_PinMask( this->channel ) & ( uint16 )( 1UL << this->pin ) ) != 0U );
+    return ( uint8 )( ( this->pin < PORT_PIN_MAX )
+                      && ( ( PORT_PinMask( this->channel ) &
+                             ( uint16 )( 1UL << this->pin ) ) != 0U ) );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -140,36 +173,35 @@ static void PORT_WriteBit( uint8 channel, uint8 pin, uint32 offset, uint8 value 
 /*-------------------------------------------------------------------------------------------------
     PORT_SetBit
 -------------------------------------------------------------------------------------------------*/
-static PORT_Result PORT_SetBit( PORT * this, uint32 offset, uint8 value )
+static uint32 PORT_SetBit( PORT * this, uint32 offset, uint8 value )
 {
-    uint32 psw;
-
-    if ( PORT_Valid( this ) == 0U || value > 1U )
+    if ( ( PORT_Valid( this ) == 0U )
+         || ( value > 1U ) )
     {
         return PORT_CheckResult( PORT_RESULT_INVALID );
     }
-    psw = Kernel_ArchLock( );
+    MutexLock( &portMutex );
     PORT_WriteBit( this->channel, this->pin, offset, value );
-    Kernel_ArchUnlock( psw );
+    MutexUnlock( &portMutex );
     return PORT_RESULT_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     PORT_ProtectedBit
 -------------------------------------------------------------------------------------------------*/
-static PORT_Result PORT_ProtectedBit( PORT * this, uint32 offset, uint8 value )
+static uint32 PORT_ProtectedBit( PORT * this, uint32 offset, uint8 value )
 {
-    uint32 psw;
     uint32 address;
     uint32 mask;
     uint32 current;
-    PORT_Result result;
+    uint32 result;
 
-    if ( PORT_Valid( this ) == 0U || value > 1U )
+    if ( ( PORT_Valid( this ) == 0U )
+         || ( value > 1U ) )
     {
         return PORT_CheckResult( PORT_RESULT_INVALID );
     }
-    psw = Kernel_ArchLock( );
+    MutexLock( &portMutex );
     address = PORT_Address( this->channel, offset );
     mask = 1UL << this->pin;
     current = REG32( address );
@@ -180,7 +212,7 @@ static PORT_Result PORT_ProtectedBit( PORT * this, uint32 offset, uint8 value )
     REG32( address ) = current;
     result = ( REG32( PORT_Address( this->channel, PORT_PPROTS ) ) & 1UL ) != 0UL ?
         PORT_RESULT_ERROR : PORT_RESULT_OK;
-    Kernel_ArchUnlock( psw );
+    MutexUnlock( &portMutex );
     return PORT_CheckResult( result );
 }
 
@@ -189,9 +221,10 @@ static PORT_Result PORT_ProtectedBit( PORT * this, uint32 offset, uint8 value )
 -------------------------------------------------------------------------------------------------*/
 PORT * GetPORT( uint8 channel, uint8 pin )
 {
-    if ( pin >= PORT_PIN_MAX || ( PORT_PinMask( channel ) & ( uint16 )( 1UL << pin ) ) == 0U )
+    if ( ( pin >= PORT_PIN_MAX )
+         || ( ( PORT_PinMask( channel ) & ( uint16 )( 1UL << pin ) ) == 0U ) )
     {
-        KernelFail( );
+        Kernel_Fail( );
         return NULL;
     }
     return & ports[ channel ][ pin ];
@@ -202,19 +235,118 @@ PORT * GetPORT( uint8 channel, uint8 pin )
 -------------------------------------------------------------------------------------------------*/
 void PORT_Constructor( PORT * this, uint8 channel, uint8 pin, uint8 dir )
 {
+    this->vmt = &portVmt;
     this->channel = channel;
     this->pin = pin;
     this->dir = dir;
-    this->initialized = ( uint8 )( dir <= PORT_INPUT && pin < PORT_PIN_MAX &&
-        ( PORT_PinMask( channel ) & ( uint16 )( 1UL << pin ) ) != 0U );
 }
 
 /*-------------------------------------------------------------------------------------------------
     PORT_SetMode
 -------------------------------------------------------------------------------------------------*/
-PORT_Result PORT_SetMode( PORT * this, PORT_Mode mode )
+uint32 PORT_SetMode( PORT * this, PORT_Mode mode )
 {
-    if ( mode != PORT_MODE_GPIO && mode != PORT_MODE_PERIPHERAL )
+    return this->vmt->SetMode( this, mode );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    PORT_SetDirection
+-------------------------------------------------------------------------------------------------*/
+uint32 PORT_SetDirection( PORT * this, uint8 dir )
+{
+    return this->vmt->SetDirection( this, dir );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    PORT_SetPullup
+-------------------------------------------------------------------------------------------------*/
+uint32 PORT_SetPullup( PORT * this, uint8 enable )
+{
+    return this->vmt->SetPullup( this, enable );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    PORT_SetDrive
+-------------------------------------------------------------------------------------------------*/
+uint32 PORT_SetDrive( uint8 channel, uint8 pin, PORT_DriveStrength strength )
+{
+    PORT port;
+
+    PORT_Constructor( &port, channel, pin, PORT_OUTPUT );
+    return port.vmt->SetDrive( &port, strength );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    PORT_SetFunction
+-------------------------------------------------------------------------------------------------*/
+uint32 PORT_SetFunction( PORT * this, uint8 functionNo )
+{
+    return this->vmt->SetFunction( this, functionNo );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    PORT_SetInputBuffer
+-------------------------------------------------------------------------------------------------*/
+uint32 PORT_SetInputBuffer( PORT * this, uint8 enable )
+{
+    return this->vmt->SetInputBuffer( this, enable );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    PORT_SetBidirection
+-------------------------------------------------------------------------------------------------*/
+uint32 PORT_SetBidirection( PORT * this, uint8 enable )
+{
+    return this->vmt->SetBidirection( this, enable );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    PORT_SetPeripheralInput
+-------------------------------------------------------------------------------------------------*/
+uint32 PORT_SetPeripheralInput( PORT * this, uint8 enable )
+{
+    return this->vmt->SetPeripheralInput( this, enable );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    PORT_SetOpenDrain
+-------------------------------------------------------------------------------------------------*/
+uint32 PORT_SetOpenDrain( PORT * this, uint8 enable )
+{
+    return this->vmt->SetOpenDrain( this, enable );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    PORT_Write
+-------------------------------------------------------------------------------------------------*/
+uint32 PORT_Write( PORT * this, PORT_Level level )
+{
+    return this->vmt->Write( this, level );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    PORT_Read
+-------------------------------------------------------------------------------------------------*/
+uint32 PORT_Read( PORT * this, PORT_Level * level )
+{
+    return this->vmt->Read( this, level );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    PORT_Toggle
+-------------------------------------------------------------------------------------------------*/
+uint32 PORT_Toggle( PORT * this )
+{
+    return this->vmt->Toggle( this );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    PORT_SetModeImpl
+-------------------------------------------------------------------------------------------------*/
+static uint32 PORT_SetModeImpl( PORT * this, PORT_Mode mode )
+{
+    if ( ( mode != PORT_MODE_GPIO )
+         && ( mode != PORT_MODE_PERIPHERAL ) )
     {
         return PORT_CheckResult( PORT_RESULT_INVALID );
     }
@@ -222,11 +354,11 @@ PORT_Result PORT_SetMode( PORT * this, PORT_Mode mode )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    PORT_SetDirection
+    PORT_SetDirectionImpl
 -------------------------------------------------------------------------------------------------*/
-PORT_Result PORT_SetDirection( PORT * this, uint8 dir )
+static uint32 PORT_SetDirectionImpl( PORT * this, uint8 dir )
 {
-    PORT_Result result = PORT_SetBit( this, PORT_PM, dir );
+    uint32 result = PORT_SetBit( this, PORT_PM, dir );
     if ( result == PORT_RESULT_OK )
     {
         this->dir = dir;
@@ -235,109 +367,116 @@ PORT_Result PORT_SetDirection( PORT * this, uint8 dir )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    PORT_SetPullup
+    PORT_SetPullupImpl
 -------------------------------------------------------------------------------------------------*/
-PORT_Result PORT_SetPullup( PORT * this, uint8 enable )
+static uint32 PORT_SetPullupImpl( PORT * this, uint8 enable )
 {
-    uint32 psw;
     uint16 mask;
+    uint32 result = PORT_RESULT_OK;
 
-    if ( PORT_Valid( this ) == 0U || enable > 1U )
+    if ( ( PORT_Valid( this ) == 0U )
+         || ( enable > 1U ) )
     {
         return PORT_CheckResult( PORT_RESULT_INVALID );
     }
-    psw = Kernel_ArchLock( );
+    MutexLock( &portMutex );
     mask = ( uint16 )( 1UL << this->pin );
-    if ( enable != 0U && ( REG16( PORT_Address( this->channel, PORT_PD ) ) & mask ) != 0U )
+    if ( ( enable != 0U )
+         && ( ( REG16( PORT_Address( this->channel, PORT_PD ) ) & mask ) != 0U ) )
     {
-        Kernel_ArchUnlock( psw );
-        return PORT_CheckResult( PORT_RESULT_ERROR );
+        result = PORT_RESULT_ERROR;
     }
-    PORT_WriteBit( this->channel, this->pin, PORT_PU, enable );
-    Kernel_ArchUnlock( psw );
-    return PORT_RESULT_OK;
+    else
+    {
+        PORT_WriteBit( this->channel, this->pin, PORT_PU, enable );
+    }
+    MutexUnlock( &portMutex );
+    return PORT_CheckResult( result );
 }
 
 /*-------------------------------------------------------------------------------------------------
-    PORT_SetDrive
+    PORT_SetDriveImpl
 -------------------------------------------------------------------------------------------------*/
-PORT_Result PORT_SetDrive( uint8 channel, uint8 pin, PORT_DriveStrength strength )
+static uint32 PORT_SetDriveImpl( PORT *this, PORT_DriveStrength strength )
 {
-    PORT port;
-    PORT_Constructor( & port, channel, pin, PORT_OUTPUT );
-    if ( strength != PORT_DRIVE_NORMAL && strength != PORT_DRIVE_HIGH )
+    if ( ( strength != PORT_DRIVE_NORMAL )
+         && ( strength != PORT_DRIVE_HIGH ) )
     {
         return PORT_CheckResult( PORT_RESULT_INVALID );
     }
-    if ( PORT_Valid( & port ) == 0U )
+    if ( PORT_Valid( this ) == 0U )
     {
         return PORT_CheckResult( PORT_RESULT_INVALID );
     }
-    if ( channel == 8U || channel == 9U )
+    if ( ( this->channel == 8U )
+         || ( this->channel == 9U ) )
     {
         return PORT_CheckResult( PORT_RESULT_UNSUPPORTED );
     }
-    return PORT_ProtectedBit( & port, PORT_PDSC, ( uint8 )strength );
+    return PORT_ProtectedBit( this, PORT_PDSC, ( uint8 )strength );
 }
 
 /*-------------------------------------------------------------------------------------------------
-    PORT_SetFunction
+    PORT_SetFunctionImpl
 -------------------------------------------------------------------------------------------------*/
-PORT_Result PORT_SetFunction( PORT * this, uint8 functionNo )
+static uint32 PORT_SetFunctionImpl( PORT * this, uint8 functionNo )
 {
-    uint32 psw;
     uint16 mask;
     uint8 select;
     uint8 i;
     const uint32 offsets[ 3 ] = { PORT_PFC, PORT_PFCE, PORT_PFCAE };
 
-    if ( PORT_Valid( this ) == 0U || functionNo < 1U || functionNo > 7U )
+    if ( ( PORT_Valid( this ) == 0U )
+         || ( functionNo < 1U )
+         || ( functionNo > 7U ) )
     {
         return PORT_CheckResult( PORT_RESULT_INVALID );
     }
     mask = ( uint16 )( 1UL << this->pin );
     select = ( uint8 )( functionNo - 1U );
-    for ( i = 0U; i < 3U; i ++ )
+    for ( i = 0U ; i < 3U ; i ++ )
     {
-        if ( ( select & ( 1U << i ) ) != 0U && ( PORT_FunctionMask( this->channel, offsets[ i ] ) & mask ) == 0U )
+        if ( ( ( select & ( 1U << i ) ) != 0U )
+             && ( ( PORT_FunctionMask( this->channel, offsets[ i ] ) & mask ) == 0U ) )
         {
             return PORT_CheckResult( PORT_RESULT_UNSUPPORTED );
         }
     }
-    psw = Kernel_ArchLock( );
-    for ( i = 0U; i < 3U; i ++ )
+    MutexLock( &portMutex );
+    for ( i = 0U ; i < 3U ; i ++ )
     {
         if ( ( PORT_FunctionMask( this->channel, offsets[ i ] ) & mask ) != 0U )
         {
             PORT_WriteBit( this->channel, this->pin, offsets[ i ], ( uint8 )( ( select >> i ) & 1U ) );
         }
     }
-    Kernel_ArchUnlock( psw );
+    MutexUnlock( &portMutex );
     return PORT_RESULT_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
-    PORT_SetInputBuffer
+    PORT_SetInputBufferImpl
 -------------------------------------------------------------------------------------------------*/
-PORT_Result PORT_SetInputBuffer( PORT * this, uint8 enable )
+static uint32 PORT_SetInputBufferImpl( PORT * this, uint8 enable )
 {
     return PORT_SetBit( this, PORT_PIBC, enable );
 }
 
 /*-------------------------------------------------------------------------------------------------
-    PORT_SetBidirection
+    PORT_SetBidirectionImpl
 -------------------------------------------------------------------------------------------------*/
-PORT_Result PORT_SetBidirection( PORT * this, uint8 enable )
+static uint32 PORT_SetBidirectionImpl( PORT * this, uint8 enable )
 {
     return PORT_SetBit( this, PORT_PBDC, enable );
 }
 
 /*-------------------------------------------------------------------------------------------------
-    PORT_SetPeripheralInput
+    PORT_SetPeripheralInputImpl
 -------------------------------------------------------------------------------------------------*/
-PORT_Result PORT_SetPeripheralInput( PORT * this, uint8 enable )
+static uint32 PORT_SetPeripheralInputImpl( PORT * this, uint8 enable )
 {
-    if ( PORT_Valid( this ) == 0U || enable > 1U )
+    if ( ( PORT_Valid( this ) == 0U )
+         || ( enable > 1U ) )
     {
         return PORT_CheckResult( PORT_RESULT_INVALID );
     }
@@ -354,20 +493,22 @@ PORT_Result PORT_SetPeripheralInput( PORT * this, uint8 enable )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    PORT_SetOpenDrain
+    PORT_SetOpenDrainImpl
 -------------------------------------------------------------------------------------------------*/
-PORT_Result PORT_SetOpenDrain( PORT * this, uint8 enable )
+static uint32 PORT_SetOpenDrainImpl( PORT * this, uint8 enable )
 {
     return PORT_ProtectedBit( this, PORT_PODC, enable );
 }
 
 /*-------------------------------------------------------------------------------------------------
-    PORT_Write
+    PORT_WriteImpl
 -------------------------------------------------------------------------------------------------*/
-PORT_Result PORT_Write( PORT * this, PORT_Level level )
+static uint32 PORT_WriteImpl( PORT * this, PORT_Level level )
 {
     uint32 mask;
-    if ( PORT_Valid( this ) == 0U || ( level != PORT_LEVEL_LOW && level != PORT_LEVEL_HIGH ) )
+    if ( ( PORT_Valid( this ) == 0U )
+         || ( ( level != PORT_LEVEL_LOW )
+             && ( level != PORT_LEVEL_HIGH ) ) )
     {
         return PORT_CheckResult( PORT_RESULT_INVALID );
     }
@@ -378,9 +519,9 @@ PORT_Result PORT_Write( PORT * this, PORT_Level level )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    PORT_Read
+    PORT_ReadImpl
 -------------------------------------------------------------------------------------------------*/
-PORT_Result PORT_Read( PORT * this, PORT_Level * level )
+static uint32 PORT_ReadImpl( PORT * this, PORT_Level * level )
 {
     if ( PORT_Valid( this ) == 0U )
     {
@@ -392,9 +533,9 @@ PORT_Result PORT_Read( PORT * this, PORT_Level * level )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    PORT_Toggle
+    PORT_ToggleImpl
 -------------------------------------------------------------------------------------------------*/
-PORT_Result PORT_Toggle( PORT * this )
+static uint32 PORT_ToggleImpl( PORT * this )
 {
     if ( PORT_Valid( this ) == 0U )
     {

@@ -3,6 +3,7 @@
 #include "CGC.h"
 #include "ICU.h"
 #include "MCAL.h"
+#include "PORT.h"
 #include "STBC.h"
 
 static volatile uint32 protect0;
@@ -29,6 +30,11 @@ static volatile uint32 iicSource;
 static uint32 moscStatusReads;
 static uint8 moscAlreadyActive;
 static uint32 icuCalls;
+static uint8 serialPending;
+static uint8 pendingOnArm;
+static ICU_ExternalSense serialSense;
+static PORT_Level serialLevel = PORT_LEVEL_HIGH;
+static uint32 deepstopCalls;
 
 /*-------------------------------------------------------------------------------------------------
     ReadMainOscStatus
@@ -109,8 +115,18 @@ static uint32 ReadMainOscStatus( void )
 #define REG32( address ) standbyRegisters[ ( ( address ) - 0xFFF80000UL ) / 4U ]
 
 #include "../src/MCAL/CGC/CGC.c"
+#define STBC_Deepstop STBC_HardwareDeepstop
 #include "../src/MCAL/STBC/STBC.c"
+#undef STBC_Deepstop
 #include "../src/MCAL/MCAL.c"
+
+/*-------------------------------------------------------------------------------------------------
+    STBC_Deepstop
+-------------------------------------------------------------------------------------------------*/
+void STBC_Deepstop( void )
+{
+    deepstopCalls++;
+}
 
 /*-------------------------------------------------------------------------------------------------
     KernelFail
@@ -133,13 +149,79 @@ void ICU_Constructor( void )
 }
 
 /*-------------------------------------------------------------------------------------------------
+    ICU_Disable
+-------------------------------------------------------------------------------------------------*/
+uint32 ICU_Disable( uint16 channel )
+{
+    assert( channel == STBC_SERIAL_CHANNEL );
+    return ICU_RESULT_OK;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ICU_SetExternalSense
+-------------------------------------------------------------------------------------------------*/
+uint32 ICU_SetExternalSense( uint8 channel, ICU_ExternalSense sense )
+{
+    assert( channel == STBC_SERIAL_INTP );
+    serialSense = sense;
+    if ( sense == ICU_EXT_SENSE_FALLING_EDGE && pendingOnArm != 0U )
+    {
+        serialPending = 1U;
+    }
+    return ICU_RESULT_OK;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ICU_ClrRF
+-------------------------------------------------------------------------------------------------*/
+uint32 ICU_ClrRF( uint16 channel )
+{
+    assert( channel == STBC_SERIAL_CHANNEL );
+    serialPending = 0U;
+    return ICU_RESULT_OK;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ICU_GetRF
+-------------------------------------------------------------------------------------------------*/
+uint32 ICU_GetRF( uint16 channel, uint8 *pending )
+{
+    assert( channel == STBC_SERIAL_CHANNEL );
+    *pending = serialPending;
+    return ICU_RESULT_OK;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    PORT_Constructor
+-------------------------------------------------------------------------------------------------*/
+void PORT_Constructor( PORT *this, uint8 channel, uint8 pin, uint8 dir )
+{
+    assert( channel == STBC_SERIAL_PORT && pin == STBC_SERIAL_PIN && dir == PORT_INPUT );
+    this->channel = channel;
+    this->pin = pin;
+    this->dir = dir;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    PORT_Read
+-------------------------------------------------------------------------------------------------*/
+uint32 PORT_Read( PORT *this, PORT_Level *level )
+{
+    assert( this->channel == STBC_SERIAL_PORT && this->pin == STBC_SERIAL_PIN );
+    *level = serialLevel;
+    return PORT_RESULT_OK;
+}
+
+/*-------------------------------------------------------------------------------------------------
     main
 -------------------------------------------------------------------------------------------------*/
 int main( void )
 {
     MCAL_Constructor( );
-    STBC_Wakeup( );
+    MCAL_Wakeup( );
     assert( STBC_WasDeepstopWakeup( ) == 0U );
+    MCAL_Deepstop( );
+    assert( deepstopCalls == 1U );
     assert( icuCalls == 1U );
     assert( moscStop == 2UL && moscMode == 0UL && moscGain == 2UL );
     assert( moscStabilize == 0x44C0UL && moscEnable == 1UL );
@@ -158,14 +240,33 @@ int main( void )
     protectStatus1 = 0U;
     STBC_WUF0 = STBC_BUTTON_WAKE;
     STBC_ArmDeepstop( );
-    assert( STBC_WUFMSK0 == ~STBC_BUTTON_WAKE && STBC_WUFC0 == STBC_BUTTON_WAKE );
+    assert( STBC_WUFMSK0 == ~( STBC_BUTTON_WAKE | STBC_SERIAL_WAKE ) && STBC_WUFC0 == STBC_BUTTON_WAKE );
     assert( STBC_WUFMSK1 == 0xFFFFFFFFUL && STBC_WUFMSK20 == 0xFFFFFFFFUL );
+    assert( serialSense == ICU_EXT_SENSE_FALLING_EDGE );
     assert( STBC_DeepstopPending( ) != 0U );
+    STBC_WUF0 = 0UL;
+    assert( STBC_DeepstopPending( ) == 0U );
+    STBC_WUF0 = STBC_SERIAL_WAKE;
+    assert( STBC_DeepstopPending( ) != 0U );
+    STBC_WUF0 = 0UL;
+    serialPending = 1U;
+    assert( STBC_DeepstopPending( ) != 0U );
+    serialPending = 0U;
+    serialLevel = PORT_LEVEL_LOW;
+    assert( STBC_DeepstopPending( ) != 0U );
+    serialLevel = PORT_LEVEL_HIGH;
+    STBC_DisarmDeepstop( );
+    assert( serialSense == ICU_EXT_SENSE_DISABLE && serialPending == 0U );
+    pendingOnArm = 1U;
+    STBC_ArmDeepstop( );
+    assert( serialPending != 0U && STBC_DeepstopPending( ) != 0U );
+    pendingOnArm = 0U;
     STBC_IOHOLD = 1UL;
-    STBC_Wakeup( );
+    MCAL_Wakeup( );
     assert( STBC_IOHOLD == 0UL && STBC_WUFMSK0 == 0xFFFFFFFFUL );
+    assert( serialSense == ICU_EXT_SENSE_DISABLE && serialPending == 0U );
     assert( STBC_WasDeepstopWakeup( ) == 1U );
-    STBC_Wakeup( );
+    MCAL_Wakeup( );
     assert( STBC_WasDeepstopWakeup( ) == 1U );
     return 0;
 }

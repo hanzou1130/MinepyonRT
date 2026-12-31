@@ -28,7 +28,7 @@
 /*-------------------------------------------------------------------------------------------------
     Object
 -------------------------------------------------------------------------------------------------*/
-static ICU_Callback callbacks[ ICU_CHANNEL_MAX ];
+static ICU_CCALLBACK callbacks[ ICU_CHANNEL_MAX ];
 static void *       contexts[ ICU_CHANNEL_MAX ];
 volatile uint16     ICU_DiagLastChannel;
 volatile uint32     ICU_DiagHitCount;
@@ -36,7 +36,7 @@ volatile uint32     ICU_DiagHitCount;
 /*-------------------------------------------------------------------------------------------------
     ICU_ValidateChannel
 -------------------------------------------------------------------------------------------------*/
-static ICU_Result   ICU_ValidateChannel( uint16 channel )
+static uint32       ICU_ValidateChannel( uint16 channel )
 {
     if ( channel >= ICU_CHANNEL_MAX )
     {
@@ -62,17 +62,18 @@ static uint32   ICU_Address( uint16 channel )
 -------------------------------------------------------------------------------------------------*/
 static uint8    ICU_ExternalChannelValid( uint8 channel )
 {
-    return ( uint8 )( channel <= 13U && channel != 9U );
+    return ( uint8 )( ( channel <= 13U )
+                      && ( channel != 9U ) );
 }
 
 /*-------------------------------------------------------------------------------------------------
     ICU_CheckResult
 -------------------------------------------------------------------------------------------------*/
-static ICU_Result ICU_CheckResult( ICU_Result result )
+static uint32 ICU_CheckResult( uint32 result )
 {
     if ( result != ICU_RESULT_OK )
     {
-        KernelFail( );
+        Kernel_Fail( );
     }
     return result;
 }
@@ -84,7 +85,7 @@ void    ICU_Constructor( void )
 {
     uint16 channel;
 
-    for ( channel = 0U; channel < ICU_CHANNEL_MAX; channel ++ )
+    for ( channel = 0U ; channel < ICU_CHANNEL_MAX ; channel ++ )
     {
         callbacks[ channel ] = NULL;
         contexts[ channel ] = NULL;
@@ -96,19 +97,18 @@ void    ICU_Constructor( void )
 /*-------------------------------------------------------------------------------------------------
     ICU_SetCallback
 -------------------------------------------------------------------------------------------------*/
-ICU_Result  ICU_SetCallback( uint16 channel, ICU_Callback callback, void * context )
+uint32      ICU_SetCallback( uint16 channel, ICU_CCALLBACK callback, void * context )
 {
-    uint32      psw;
-    ICU_Result  result = ICU_ValidateChannel( channel );
+    uint32      result = ICU_ValidateChannel( channel );
 
     if ( result != ICU_RESULT_OK )
     {
         return ICU_CheckResult( result );
     }
-    psw = Kernel_ArchLock( );
+    Kernel_DI( );
     callbacks[ channel ] = callback;
     contexts[ channel ] = context;
-    Kernel_ArchUnlock( psw );
+    Kernel_EI( );
     return ICU_RESULT_OK;
 }
 
@@ -125,106 +125,114 @@ void * ICU_GetContext( uint16 channel )
 }
 
 /*-------------------------------------------------------------------------------------------------
+    ICU_IsRegistered
+-------------------------------------------------------------------------------------------------*/
+uint8 ICU_IsRegistered( uint16 channel )
+{
+    if ( ICU_ValidateChannel( channel ) != ICU_RESULT_OK )
+    {
+        return 0U;
+    }
+    return ( uint8 )( callbacks[ channel ] != NULL );
+}
+
+/*-------------------------------------------------------------------------------------------------
     ICU_Enable
 -------------------------------------------------------------------------------------------------*/
-ICU_Result  ICU_Enable( uint16 channel )
+uint32      ICU_Enable( uint16 channel )
 {
     uint32      address;
-    uint32      psw;
-    ICU_Result  result = ICU_ValidateChannel( channel );
+    uint32      result = ICU_ValidateChannel( channel );
 
     if ( result != ICU_RESULT_OK )
     {
         return ICU_CheckResult( result );
     }
-    psw = Kernel_ArchLock( );
+    Kernel_DI( );
     if ( callbacks[ channel ] == NULL )
     {
-        Kernel_ArchUnlock( psw );
+        Kernel_EI( );
         return ICU_CheckResult( ICU_RESULT_INVALID );
     }
     address = ICU_Address( channel );
     REG8( address ) = ( uint8 )( ( REG8( address ) | ICU_TB ) & ~ICU_MK );
-    Kernel_ArchUnlock( psw );
+    Kernel_EI( );
     return ICU_RESULT_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     ICU_Disable
 -------------------------------------------------------------------------------------------------*/
-ICU_Result  ICU_Disable( uint16 channel )
+uint32      ICU_Disable( uint16 channel )
 {
     uint32      address;
-    uint32      psw;
-    ICU_Result  result = ICU_ValidateChannel( channel );
+    uint32      result = ICU_ValidateChannel( channel );
 
     if ( result != ICU_RESULT_OK )
     {
         return ICU_CheckResult( result );
     }
-    psw = Kernel_ArchLock( );
+    Kernel_DI( );
     address = ICU_Address( channel );
     REG8( address ) = ( uint8 )( REG8( address ) | ICU_MK );
-    Kernel_ArchUnlock( psw );
+    Kernel_EI( );
     return ICU_RESULT_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     ICU_ClrRF
 -------------------------------------------------------------------------------------------------*/
-ICU_Result  ICU_ClrRF( uint16 channel )
+uint32      ICU_ClrRF( uint16 channel )
 {
     uint32      address;
-    uint32      psw;
-    ICU_Result  result = ICU_ValidateChannel( channel );
+    uint32      result = ICU_ValidateChannel( channel );
 
     if ( result != ICU_RESULT_OK )
     {
         return ICU_CheckResult( result );
     }
-    psw = Kernel_ArchLock( );
+    Kernel_DI( );
     address = ICU_Address( channel ) + 1UL;
     if ( ( REG8( address ) & ICU_CT ) != 0U )
     {
-        Kernel_ArchUnlock( psw );
+        Kernel_EI( );
         return ICU_CheckResult( ICU_RESULT_UNSUPPORTED );
     }
     REG8( address ) = ( uint8 )( REG8( address ) & ~ICU_RF );
-    Kernel_ArchUnlock( psw );
+    Kernel_EI( );
     return ICU_RESULT_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     ICU_SetRF
 -------------------------------------------------------------------------------------------------*/
-ICU_Result  ICU_SetRF( uint16 channel )
+uint32      ICU_SetRF( uint16 channel )
 {
     uint32      address;
-    uint32      psw;
-    ICU_Result  result = ICU_ValidateChannel( channel );
+    uint32      result = ICU_ValidateChannel( channel );
 
     if ( result != ICU_RESULT_OK )
     {
         return ICU_CheckResult( result );
     }
-    psw = Kernel_ArchLock( );
+    Kernel_DI( );
     address = ICU_Address( channel ) + 1UL;
     if ( ( REG8( address ) & ICU_CT ) != 0U )
     {
-        Kernel_ArchUnlock( psw );
+        Kernel_EI( );
         return ICU_CheckResult( ICU_RESULT_UNSUPPORTED );
     }
     REG8( address ) = ( uint8 )( REG8( address ) | ICU_RF );
-    Kernel_ArchUnlock( psw );
+    Kernel_EI( );
     return ICU_RESULT_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     ICU_GetRF
 -------------------------------------------------------------------------------------------------*/
-ICU_Result ICU_GetRF( uint16 channel, uint8 *pending )
+uint32 ICU_GetRF( uint16 channel, uint8 *pending )
 {
-    ICU_Result result = ICU_ValidateChannel( channel );
+    uint32 result = ICU_ValidateChannel( channel );
 
     if ( result != ICU_RESULT_OK )
     {
@@ -237,27 +245,27 @@ ICU_Result ICU_GetRF( uint16 channel, uint8 *pending )
 /*-------------------------------------------------------------------------------------------------
     ICU_SetExternalSense
 -------------------------------------------------------------------------------------------------*/
-ICU_Result  ICU_SetExternalSense( uint8 channel, ICU_ExternalSense sense )
+uint32      ICU_SetExternalSense( uint8 channel, ICU_ExternalSense sense )
 {
     uint32 address;
-    uint32 psw;
 
-    if ( ICU_ExternalChannelValid( channel ) == 0U ||
-         sense < ICU_EXT_SENSE_DISABLE || sense > ICU_EXT_SENSE_HIGH_LEVEL )
+    if ( ( ICU_ExternalChannelValid( channel ) == 0U )
+         || ( sense < ICU_EXT_SENSE_DISABLE )
+         || ( sense > ICU_EXT_SENSE_HIGH_LEVEL ) )
     {
         return ICU_CheckResult( ICU_RESULT_INVALID );
     }
     address = ICU_FCLA_BASE + ( uint32 )channel * 4UL;
-    psw = Kernel_ArchLock( );
+    Kernel_DI( );
     REG8( address ) = ( uint8 )( ( REG8( address ) & ~0x07U ) | ( uint8 )sense );
-    Kernel_ArchUnlock( psw );
+    Kernel_EI( );
     return ICU_RESULT_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     ICU_GetExternalSenseRaw
 -------------------------------------------------------------------------------------------------*/
-ICU_Result  ICU_GetExternalSenseRaw( uint8 channel, uint8 * value )
+uint32      ICU_GetExternalSenseRaw( uint8 channel, uint8 * value )
 {
     if ( ICU_ExternalChannelValid( channel ) == 0U )
     {
@@ -272,11 +280,11 @@ ICU_Result  ICU_GetExternalSenseRaw( uint8 channel, uint8 * value )
 -------------------------------------------------------------------------------------------------*/
 void    ICU_Handler( uint16 channel )
 {
-    ICU_Callback callback;
+    ICU_CCALLBACK callback;
 
     if ( ICU_ValidateChannel( channel ) != ICU_RESULT_OK )
     {
-        KernelFail( );
+        Kernel_Fail( );
         return;
     }
     ICU_DiagLastChannel = channel;
@@ -284,7 +292,7 @@ void    ICU_Handler( uint16 channel )
     callback = callbacks[ channel ];
     if ( callback == NULL )
     {
-        KernelFail( );
+        Kernel_Fail( );
         return;
     }
     callback( contexts[ channel ] );

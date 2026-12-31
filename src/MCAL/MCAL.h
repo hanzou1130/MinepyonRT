@@ -22,5 +22,9 @@
 -------------------------------------------------------------------------------------------------*/
 void    MCAL_Constructor    ( void );
 void    MCAL_Destructor     ( void );
+/* Enter with interrupts disabled, wake sources armed, and CPU clock off PLL. */
+void    MCAL_Deepstop       ( void );
+/* Release retained I/O after peripheral and port configuration on startup. */
+void    MCAL_Wakeup         ( void );
 
 #endif

@@ -5,7 +5,8 @@
     include
 -------------------------------------------------------------------------------------------------*/
 #include    "type.h"
-#include    "Kernel.h"
+#include    "Kernel_Event.h"
+#include    "Mutex.h"
 #include    "PORT.h"
 
 /*-------------------------------------------------------------------------------------------------
@@ -42,6 +43,7 @@ typedef struct RIIC
 {
     volatile uint8 * registers;
     Kernel_Event event;
+    Mutex transferMutex;
     PORT sda;
     PORT scl;
     const uint8 * data;
@@ -55,28 +57,35 @@ typedef struct RIIC
     uint8 functionNo;
     volatile uint32 state;
     volatile uint32 result;
-    volatile uint8 initialized;
     uint8 owned;
     uint8 stopping;
     uint8 stopped;
+    uint8 polling;
 } RIIC;
 
 /* Object pointers must be valid. Constructor stores a valid unit configuration
    or leaves the object unusable. Do not copy an initialized object; the first
    object initialized on a unit owns that unit. */
 void        RIIC_Constructor ( RIIC * this, uint8 unit );
-/* Initialize once before use. clockHz must be nonzero; the hardware specifies
-   a maximum SCL of 400 kHz. SCL depends on the assumed 40 MHz clock. */
+/* Initialize before use. Callers must enforce initialization and recovery order.
+   clockHz must be nonzero; the hardware specifies
+   a maximum SCL of 400 kHz. SCL depends on the assumed 40 MHz clock.
+   Configuration and transfer ownership use a module Mutex; transfers on the
+   same object use an additional Mutex. Initialize requires
+   boot or interrupt-enabled thread context; ISR state changes use short DI. */
 uint32 RIIC_Initialize  ( RIIC * this, uint32 clockHz );
-/* One writer per RIIC unit; call from a running thread with interrupts enabled.
+/* Call before the scheduler starts or from a running thread with interrupts
+   enabled; interrupt handlers must not call this function. Concurrent thread
+   transfers wait for the previous transfer. Before scheduler startup, each
+   transfer stage has a bounded polling iteration limit, not a tick timeout.
    The buffer must remain valid until return; it may be null only when size is zero.
    A transfer timeout resets RIIC and
    requires bus recovery and reinitialization before another transfer. */
 uint32 RIIC_Write       ( RIIC * this, uint8 address7, const uint8 * data, uint16 size );
 /* Stop waits for an active transfer. New writes during stopping or while stopped
-   are errors. The bus must be free after the transfer. Resume restores the
+   are errors. The bus must be free after the transfer. Wakeup restores the
    previous bitrate. Both functions require thread context with interrupts enabled. */
 uint32 RIIC_Stop        ( RIIC * this );
-uint32 RIIC_Resume      ( RIIC * this );
+uint32 RIIC_Wakeup      ( RIIC * this );
 
 #endif

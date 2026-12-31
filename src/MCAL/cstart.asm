@@ -14,6 +14,13 @@ _stacktop:
     .align 4
     .dw #__s.bss, #__e.bss
 
+; DeepSTOP-retained state; intentionally excluded from the BSS initialization table.
+    .section ".retention", bss
+    .align 4
+    .public _ThreadENC_Retention
+_ThreadENC_Retention:
+    .ds 20
+
     .section ".text", text
     .public __cstart
     .align 2
@@ -44,6 +51,9 @@ __cstart:
     andi 0xFFDF, r10, r10
     ldsr r10, 3, 0
     mov #_buttonEvent, r6
+;-------------------------------------------------------------------------------------------------
+;   Kerenl_Constructor
+;-------------------------------------------------------------------------------------------------
     jarl _Kernel_Constructor, lp
     mov #_exit, lp
     mov #_main, r10
@@ -51,6 +61,10 @@ __cstart:
     feret
 
 _exit:
+;-------------------------------------------------------------------------------------------------
+;   Kerenl_Destructor
+;-------------------------------------------------------------------------------------------------
+    jarl _Kernel_Destructor, lp
 .L.exit_loop:
     br .L.exit_loop
 

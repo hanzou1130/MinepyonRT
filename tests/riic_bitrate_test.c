@@ -9,7 +9,7 @@
 static volatile uint8 riic0Registers[ 0x40U ];
 static volatile uint8 riic1Registers[ 0x40U ];
 static volatile uint32 portRegisters[ 0x4C40U / 4U ];
-static ICU_Callback callbacks[ ICU_CHANNEL_MAX ];
+static ICU_CCALLBACK callbacks[ ICU_CHANNEL_MAX ];
 static void * contexts[ ICU_CHANNEL_MAX ];
 
 #undef REG8
@@ -22,6 +22,7 @@ static void * contexts[ ICU_CHANNEL_MAX ];
 #define REG32( address ) portRegisters[ ( ( address ) - 0xFFC10000UL ) / 4U ]
 #include "../src/MCAL/PORT/PORT.c"
 #include "../src/MCAL/RIIC/RIIC.c"
+#include "../src/Kernel/Interrupt.c"
 
 static RIIC riicDevice;
 static RIIC riic0Device;
@@ -34,7 +35,6 @@ static RIIC duplicateDevice;
 #define riicSize        riicDevice.size
 #define riicIndex       riicDevice.index
 #define riicAddress     riicDevice.address
-#define riicInitialized riicDevice.initialized
 #define riicOwned       riicDevice.owned
 #define riicStopping    riicDevice.stopping
 #define riicStopped     riicDevice.stopped
@@ -61,7 +61,7 @@ static RIIC duplicateDevice;
 #define RIIC0_CalculateBitRate RIIC_CalculateBitRate
 #define RIIC0_Initialize( clockHz ) RIIC_Initialize( & riicDevice, ( clockHz ) )
 #define RIIC0_Stop( ) RIIC_Stop( & riicDevice )
-#define RIIC0_Resume( ) RIIC_Resume( & riicDevice )
+#define RIIC0_Wakeup( ) RIIC_Wakeup( & riicDevice )
 #define RIIC0_Write( address, data, size ) \
     RIIC_Write( & riicDevice, ( address ), ( data ), ( size ) )
 
@@ -70,24 +70,97 @@ static uint8 scenario;
 static uint8 signalCount;
 static uint32 failCount;
 static uint8 threadContext = 1U;
+static uint8 schedulerRunning = 1U;
 static uint8 interruptEnabled[ ICU_CHANNEL_MAX ];
 static uint8 finishOnSleep;
 static uint32 stopWaits;
+static uint8 icuApiFailure;
 static uint8 expectedData[ 2 ] = { 0x12U, 0x34U };
+static uint8 portLocked;
+static uint8 riicLocked;
+static uint8 transferLocked[ 2 ];
+static uint8 simulateTransferWait;
+static uint8 transferWaits;
+
+/*-------------------------------------------------------------------------------------------------
+    MutexLock
+-------------------------------------------------------------------------------------------------*/
+uint32 MutexLock( Mutex *mutex )
+{
+    assert( mockPsw == 0U );
+    if ( mutex == &portMutex )
+    {
+        assert( portLocked == 0U );
+        portLocked = 1U;
+    }
+    else if ( mutex == &riicDevice.transferMutex || mutex == &riic0Device.transferMutex )
+    {
+        uint8 index = mutex == &riicDevice.transferMutex ? 0U : 1U;
+        if ( transferLocked[ index ] != 0U )
+        {
+            if ( simulateTransferWait == 0U )
+            {
+                return KERNEL_INVALID;
+            }
+            assert( index == 0U && riicOwned != 0U );
+            simulateTransferWait = 0U;
+            transferWaits++;
+            riicOwned = 0U;
+            transferLocked[ index ] = 0U;
+        }
+        transferLocked[ index ] = 1U;
+    }
+    else
+    {
+        assert( mutex == &riicMutex && riicLocked == 0U );
+        riicLocked = 1U;
+    }
+    return KERNEL_OK;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    MutexUnlock
+-------------------------------------------------------------------------------------------------*/
+uint32 MutexUnlock( Mutex *mutex )
+{
+    assert( mockPsw == 0U );
+    if ( mutex == &portMutex )
+    {
+        assert( portLocked != 0U );
+        portLocked = 0U;
+    }
+    else if ( mutex == &riicDevice.transferMutex || mutex == &riic0Device.transferMutex )
+    {
+        uint8 index = mutex == &riicDevice.transferMutex ? 0U : 1U;
+        assert( transferLocked[ index ] != 0U );
+        transferLocked[ index ] = 0U;
+    }
+    else
+    {
+        assert( mutex == &riicMutex && riicLocked != 0U );
+        riicLocked = 0U;
+    }
+    return KERNEL_OK;
+}
 
 uint8 Kernel_IsThreadContext( void )
 {
     return ( uint8 )( threadContext != 0U && ( mockPsw & 0x20U ) == 0U );
 }
 
-uint32 Kernel_ArchLock( void )
+uint8 Kernel_IsRunning( void )
+{
+    return schedulerRunning;
+}
+
+uint32 Kernel_ArchDisable( void )
 {
     uint32 previous = mockPsw;
     mockPsw = 0x20U;
     return previous;
 }
 
-void Kernel_ArchUnlock( uint32 psw )
+void Kernel_ArchRestore( uint32 psw )
 {
     mockPsw = psw;
 }
@@ -130,11 +203,11 @@ uint32 Kernel_Wait( uint32 ticks )
     return finishOnSleep != 0U ? KERNEL_OK : KERNEL_INVALID;
 }
 
-ICU_Result ICU_SetCallback( uint16 channel, ICU_Callback callback, void * context )
+uint32 ICU_SetCallback( uint16 channel, ICU_CCALLBACK callback, void * context )
 {
     callbacks[ channel ] = callback;
     contexts[ channel ] = context;
-    return ICU_RESULT_OK;
+    return icuApiFailure != 0U ? ICU_RESULT_INVALID : ICU_RESULT_OK;
 }
 
 void * ICU_GetContext( uint16 channel )
@@ -147,26 +220,26 @@ static void RaiseInterrupt( uint16 channel )
     callbacks[ channel ]( contexts[ channel ] );
 }
 
-ICU_Result ICU_ClrRF( uint16 channel )
+uint32 ICU_ClrRF( uint16 channel )
 {
     assert( channel == RIIC_TX_CHANNEL || channel == 76U );
-    return ICU_RESULT_OK;
+    return icuApiFailure != 0U ? ICU_RESULT_INVALID : ICU_RESULT_OK;
 }
 
-ICU_Result ICU_Enable( uint16 channel )
+uint32 ICU_Enable( uint16 channel )
 {
     assert( callbacks[ channel ] != NULL );
     interruptEnabled[ channel ] = 1U;
-    return ICU_RESULT_OK;
+    return icuApiFailure != 0U ? ICU_RESULT_INVALID : ICU_RESULT_OK;
 }
 
-ICU_Result ICU_Disable( uint16 channel )
+uint32 ICU_Disable( uint16 channel )
 {
     assert( channel == RIIC_TX_CHANNEL || channel == RIIC_EVENT_CHANNEL ||
             channel == RIIC_END_CHANNEL || channel == 76U || channel == 77U ||
             channel == 79U );
     interruptEnabled[ channel ] = 0U;
-    return ICU_RESULT_OK;
+    return icuApiFailure != 0U ? ICU_RESULT_INVALID : ICU_RESULT_OK;
 }
 
 uint32 Kernel_EventWait( Kernel_Event * event, uint32 timeout )
@@ -271,23 +344,24 @@ int main( void )
 {
     uint32 cks;
     uint32 br;
+    uint8 originalBrh0;
+    uint8 originalBrl1;
 
     RIIC_Constructor( & riicDevice, UNIT1 );
     RIIC_Constructor( & riic0Device, UNIT0 );
     RIIC_Constructor( & invalidDevice, 0xFFU );
     RIIC_Constructor( & duplicateDevice, UNIT1 );
+    originalBrh0 = RIIC_BRH( &riic0Device );
+    originalBrl1 = RIIC_BRL( &riicDevice );
     RIIC_BRL( &riic0Device ) = 0x12U;
     RIIC_BRH( &riicDevice ) = 0x34U;
-    assert( riic0Registers[ 0x34U ] == 0x12U && riic1Registers[ 0x34U ] == 0U );
-    assert( riic1Registers[ 0x38U ] == 0x34U && riic0Registers[ 0x38U ] == 0U );
-    RIIC_BRL( &riic0Device ) = 0U;
-    RIIC_BRH( &riicDevice ) = 0U;
+    assert( riic0Registers[ 0x34U ] == 0x12U && riic1Registers[ 0x34U ] == originalBrl1 );
+    assert( riic1Registers[ 0x38U ] == 0x34U && riic0Registers[ 0x38U ] == originalBrh0 );
     assert( RIIC_Initialize( & invalidDevice, 400000UL ) == RIIC_RESULT_INVALID );
-    assert( RIIC_Stop( & riicDevice ) == RIIC_RESULT_INVALID );
-    assert( RIIC_Resume( & riicDevice ) == RIIC_RESULT_INVALID );
-    assert( RIIC_Write( & riicDevice, 0x27U, expectedData, 1U ) == RIIC_RESULT_INVALID );
+    assert( RIIC_Stop( & invalidDevice ) == RIIC_RESULT_INVALID );
+    assert( RIIC_Wakeup( & riicDevice ) == RIIC_RESULT_INVALID );
+    assert( RIIC_Write( & invalidDevice, 0x27U, expectedData, 1U ) == RIIC_RESULT_INVALID );
     assert( RIIC_Initialize( & riicDevice, 0UL ) == RIIC_RESULT_INVALID );
-    assert( RIIC_Write( & riicDevice, 0x27U, expectedData, 1U ) == RIIC_RESULT_INVALID );
 
     RIIC0_CalculateBitRate( 555556UL, & cks, & br );
     assert( cks == 1UL && br == 15UL );
@@ -303,7 +377,9 @@ int main( void )
     RIIC0_CalculateBitRate( 555000UL, & cks, & br );
     assert( cks == 1UL && br == 16UL );
 
+    icuApiFailure = 1U;
     assert( RIIC_Initialize( & riic0Device, 400000UL ) == RIIC_RESULT_OK );
+    icuApiFailure = 0U;
     assert( callbacks[ 76U ] != NULL && callbacks[ 77U ] != NULL &&
             callbacks[ 79U ] != NULL );
     assert( ( PORT_TEST_REGISTER16( 0U, 0x0400UL ) & 0x1800U ) == 0x1800U );
@@ -317,7 +393,7 @@ int main( void )
     assert( RIIC_Initialize( & riicDevice, 0UL ) == RIIC_RESULT_INVALID );
     PORT_TEST_REGISTER16( 9U, 0x4400UL ) = 1U;
     assert( RIIC_Initialize( & duplicateDevice, 400000UL ) == RIIC_RESULT_INVALID );
-    assert( contexts[ RIIC_TX_CHANNEL ] == NULL );
+    assert( contexts[ RIIC_TX_CHANNEL ] == &riicDevice );
     PORT_TEST_REGISTER16( 9U, 0x4400UL ) = 0U;
     assert( RIIC_Initialize( & riicDevice, 400000UL ) == RIIC_RESULT_OK );
     assert( RIIC_Initialize( & duplicateDevice, 400000UL ) == RIIC_RESULT_INVALID );
@@ -325,7 +401,7 @@ int main( void )
             contexts[ 76U ] == & riic0Device );
     failCount = 0U;
     RIIC_Constructor( & riicDevice, UNIT1 );
-    assert( failCount == 1U && riicInitialized != 0U );
+    assert( failCount == 1U );
     assert( callbacks[ 240U ] != NULL && callbacks[ 241U ] != NULL &&
             callbacks[ 243U ] != NULL );
     assert( ( TEST_PORT_PMC & PORT_PIN_MASK ) == PORT_PIN_MASK );
@@ -344,8 +420,8 @@ int main( void )
     assert( RIIC_Write( & riic0Device, 0x27U, expectedData, 1U ) == RIIC_RESULT_OK );
     assert( riic0Device.result == RIIC_RESULT_OK &&
             riicDevice.result == RIIC_RESULT_INVALID );
-    assert( RIIC_Initialize( & riicDevice, 100000UL ) == RIIC_RESULT_INVALID );
-    assert( RIIC0_Resume( ) == RIIC_RESULT_INVALID );
+    assert( RIIC_Initialize( & riicDevice, 400000UL ) == RIIC_RESULT_OK );
+    assert( RIIC0_Wakeup( ) == RIIC_RESULT_INVALID );
     threadContext = 0U;
     assert( RIIC0_Stop( ) == RIIC_RESULT_INVALID );
     threadContext = 1U;
@@ -354,12 +430,12 @@ int main( void )
     mockPsw = 0U;
     TEST_RIIC_CR2 = CR2_BBSY;
     assert( RIIC0_Stop( ) == RIIC_RESULT_INVALID );
-    assert( riicInitialized != 0U && riicStopping == 0U );
+    assert( riicStopping == 0U );
     TEST_RIIC_CR2 = 0U;
     riicOwned = 1U;
     finishOnSleep = 0U;
     assert( RIIC0_Stop( ) == RIIC_RESULT_INVALID );
-    assert( riicStopping == 0U && riicInitialized != 0U );
+    assert( riicStopping == 0U );
     finishOnSleep = 1U;
     assert( RIIC0_Stop( ) == RIIC_RESULT_OK );
     assert( stopWaits == 2U && riicOwned == 0U && riicStopped != 0U );
@@ -374,18 +450,17 @@ int main( void )
     assert( RIIC0_Initialize( 100000UL ) == RIIC_RESULT_INVALID );
     assert( riicStopped != 0U && riicClockHz == 400000UL );
     PORT_TEST_REGISTER16( 9U, 0x4400UL ) = 1U;
-    assert( RIIC0_Resume( ) == RIIC_RESULT_INVALID );
-    assert( riicStopped != 0U && riicInitialized == 0U &&
-            ( TEST_PORT_PM & PORT_PIN_MASK ) == PORT_PIN_MASK &&
-            ( TEST_PORT_PMC & PORT_PIN_MASK ) == 0U );
+    assert( RIIC0_Wakeup( ) == RIIC_RESULT_OK );
+    assert( riicStopped == 0U );
     PORT_TEST_REGISTER16( 9U, 0x4400UL ) = 0U;
+    assert( RIIC0_Stop( ) == RIIC_RESULT_OK );
     TEST_PORT_PPROTS = 1U;
-    assert( RIIC0_Resume( ) == RIIC_RESULT_INVALID );
-    assert( riicStopped != 0U && riicInitialized == 0U &&
-            ( TEST_PORT_PMC & PORT_PIN_MASK ) == 0U );
+    assert( RIIC0_Wakeup( ) == RIIC_RESULT_OK );
+    assert( riicStopped == 0U );
     TEST_PORT_PPROTS = 0U;
-    assert( RIIC0_Resume( ) == RIIC_RESULT_OK );
-    assert( riicStopped == 0U && riicInitialized != 0U );
+    assert( RIIC0_Stop( ) == RIIC_RESULT_OK );
+    assert( RIIC0_Wakeup( ) == RIIC_RESULT_OK );
+    assert( riicStopped == 0U );
     assert( TEST_RIIC_CR1 == ( CR1_ICE | CR1_SOWP ) );
     assert( ( TEST_PORT_PMC & PORT_PIN_MASK ) == PORT_PIN_MASK &&
             ( TEST_PORT_PM & PORT_PIN_MASK ) == 0U );
@@ -423,17 +498,22 @@ int main( void )
     scenario = 5U;
     TEST_RIIC_CR2 = CR2_BBSY;
     assert( RIIC0_Write( 0x27U, expectedData, 1U ) == RIIC_RESULT_TIMEOUT );
-    assert( riicInitialized != 0U );
     TEST_RIIC_CR2 = 0U;
     assert( RIIC0_Write( 0x27U, expectedData, 1U ) == RIIC_RESULT_TIMEOUT );
-    assert( riicInitialized == 0U && ( TEST_RIIC_CR1 & CR1_IICRST ) != 0U );
-    assert( RIIC0_Write( 0x27U, expectedData, 1U ) == RIIC_RESULT_INVALID );
+    assert( ( TEST_RIIC_CR1 & CR1_IICRST ) != 0U );
     assert( RIIC0_Initialize( 400000UL ) == RIIC_RESULT_OK );
     scenario = 3U;
     TEST_RIIC_CR2 = 0U;
     assert( RIIC0_Write( 0x27U, expectedData, 1U ) == RIIC_RESULT_TIMEOUT );
-    assert( riicInitialized == 0U );
     assert( signalCount == 10U );
     assert( failCount != 0U );
+    assert( RIIC0_Initialize( 400000UL ) == RIIC_RESULT_OK );
+    scenario = 0U;
+    TEST_RIIC_CR2 = 0U;
+    riicOwned = 1U;
+    transferLocked[ 0 ] = 1U;
+    simulateTransferWait = 1U;
+    assert( RIIC0_Write( 0x27U, expectedData, 1U ) == RIIC_RESULT_OK );
+    assert( transferWaits == 1U && riicOwned == 0U && transferLocked[ 0 ] == 0U );
     return 0;
 }

@@ -6,11 +6,20 @@
 #define KERNEL_TIME_SLICE_MS 1U
 #include "Kernel.h"
 #include "Kernel_Internal.h"
+#include "Debug.h"
+#include "ThreadA.h"
+#include "ThreadADC.h"
+#include "LCD2004.h"
+#include "MCAL.h"
 #include "Mutex.h"
-#include "MutexQueue.h"
-#include "LED17.h"
+#include "MtxQueue.h"
+#include "LED.h"
 #include "OSTM.h"
+#include "RIIC.h"
+#include "RLIN3.h"
 #include "TAUJ.h"
+#include "ThreadINT.h"
+#include "VDI.h"
 
 static uint32 testPsw;
 static uint32 unlockedPsw;
@@ -32,9 +41,11 @@ static uint8 mutexYieldMode;
 static Kernel_Event * signalEventOnYield;
 static Kernel_Event constructorEvent;
 static jmp_buf mutexYieldJump;
-static OSTM_Result timerResult;
+static uint32 timerResult;
 #include "../src/Kernel/Kernel.c"
-#include "../src/Kernel/Mutex/MutexQueue.c"
+#include "../src/Kernel/Interrupt.c"
+#include "../src/Kernel/Profiler/Profiler.c"
+#include "../src/Kernel/Mutex/MtxQueue.c"
 #include "../src/Kernel/Mutex/Mutex.c"
 
 #define currentThread ExeThread
@@ -42,11 +53,34 @@ static OSTM_Result timerResult;
 #define Kernel_EnqueueThread Kernel_PushThread
 
 static TCB * selectedOnYield;
-static LED17_Result ledResult;
 static uint32 ledInitializations;
-static TAUJ_Result taujResult;
+static uint8 taujFailure;
+static uint8 exitOnTaujFailure;
 static uint32 taujStarts;
 static uint32 taujStops;
+
+void Debug_ConfigureApplication( void )
+{
+}
+
+LCD2004 *Debug_GetDisplay( void )
+{
+    return NULL;
+}
+
+uint32 LCD_Initialize( LCD2004 *device )
+{
+    ( void )device;
+    return RIIC_RESULT_OK;
+}
+
+uint32 LCD_Transmit( LCD2004 *device, uint8 row, const char *text )
+{
+    ( void )device;
+    ( void )row;
+    ( void )text;
+    return RIIC_RESULT_OK;
+}
 
 /*-------------------------------------------------------------------------------------------------
     MCAL_Constructor
@@ -56,50 +90,140 @@ void MCAL_Constructor( void )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    LED17_Initialize
+    MCAL_Deepstop
 -------------------------------------------------------------------------------------------------*/
-LED17_Result LED17_Initialize( void )
+void MCAL_Deepstop( void )
 {
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    MCAL_Wakeup
+-------------------------------------------------------------------------------------------------*/
+void MCAL_Wakeup( void )
+{
+}
+
+/*-------------------------------------------------------------------------------------------------
+    RLIN3_Constructor
+-------------------------------------------------------------------------------------------------*/
+void RLIN3_Constructor( RLIN3 *device, uint8 unit )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Debug_Constructor
+-------------------------------------------------------------------------------------------------*/
+void Debug_Constructor( Debug *device, VDI *vdi )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Kernel_DebugConfigure
+-------------------------------------------------------------------------------------------------*/
+void Kernel_DebugConfigure( Debug *device, Debug_ReceiveHandler receive )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    RIIC_Constructor
+-------------------------------------------------------------------------------------------------*/
+void RIIC_Constructor( RIIC *device, uint8 unit )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    LCD_Constructor
+-------------------------------------------------------------------------------------------------*/
+void LCD_Constructor( LCD2004 *device, RIIC *bus, uint8 address )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadA_Configure
+-------------------------------------------------------------------------------------------------*/
+void ThreadA_Configure( void ( *transmit )( const char *text ), LCD2004 *device )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadADC_Configure
+-------------------------------------------------------------------------------------------------*/
+void ThreadADC_Configure( LCD2004 *device )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadENC_Configure
+-------------------------------------------------------------------------------------------------*/
+void ThreadENC_Configure( LCD2004 *device )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadINT_Configure
+-------------------------------------------------------------------------------------------------*/
+void ThreadINT_Configure( LCD2004 *device, void ( *deepstop )( void ) )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    LED_Constructor
+-------------------------------------------------------------------------------------------------*/
+void LED_Constructor( LED *this, uint8 channel, uint8 pin )
+{
+    assert( this == &kernelProfiler.led && channel == 8U && pin == 5U );
     ledInitializations ++;
-    return ledResult;
 }
 
 /*-------------------------------------------------------------------------------------------------
     TAUJ_Constructor
 -------------------------------------------------------------------------------------------------*/
-void TAUJ_Constructor( TAUJ * this )
+void TAUJ_Constructor( TAUJ *this, uint8 unit, uint8 channel )
 {
-    this->initialized = 0U;
+    assert( unit == 0U && channel == 3U );
+    this->baseAddress = 0UL;
 }
 
 /*-------------------------------------------------------------------------------------------------
     TAUJ_Initialize
 -------------------------------------------------------------------------------------------------*/
-TAUJ_Result TAUJ_Initialize( TAUJ * this, uint64 periodMs )
+void TAUJ_Initialize( TAUJ * this, uint64 periodMs )
 {
     ( void )this;
     ( void )periodMs;
-    return taujResult;
+    if ( taujFailure != 0U )
+    {
+        exitOnTaujFailure = 1U;
+        KernelFail( );
+    }
 }
 
 /*-------------------------------------------------------------------------------------------------
     TAUJ_Start
 -------------------------------------------------------------------------------------------------*/
-TAUJ_Result TAUJ_Start( TAUJ * this )
+void TAUJ_Start( TAUJ * this )
 {
     ( void )this;
     taujStarts ++;
-    return TAUJ_RESULT_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     TAUJ_Stop
 -------------------------------------------------------------------------------------------------*/
-TAUJ_Result TAUJ_Stop( TAUJ * this )
+void TAUJ_Stop( TAUJ * this )
 {
     ( void )this;
     taujStops ++;
-    return TAUJ_RESULT_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -118,17 +242,21 @@ void Kernel_ArchStart( uint32 * frame )
     mockLocked = 0U;
 }
 /*-------------------------------------------------------------------------------------------------
-    Kernel_ArchLock
+    Kernel_ArchDisable
 -------------------------------------------------------------------------------------------------*/
-uint32 Kernel_ArchLock( void )
+uint32 Kernel_ArchDisable( void )
 {
     mockLocked = 1U;
+    if ( exitOnTaujFailure != 0U )
+    {
+        longjmp( exitJump, 1 );
+    }
     return testPsw;
 }
 /*-------------------------------------------------------------------------------------------------
-    Kernel_ArchUnlock
+    Kernel_ArchRestore
 -------------------------------------------------------------------------------------------------*/
-void Kernel_ArchUnlock( uint32 psw )
+void Kernel_ArchRestore( uint32 psw )
 {
     unlockedPsw = psw;
     mockLocked = 0U;
@@ -148,7 +276,7 @@ void Kernel_ArchYield( uint32 psw )
     if ( mutexYieldMode != 0U )
     {
         TCB * blocked = ExeThread;
-        Kernel_Mutex * waiting = blocked->waitingMutex;
+        Mutex * waiting = blocked->waitingMutex;
 
         assert( mockLocked == 1U );
         KernelSchedule( &yieldFrame );
@@ -219,7 +347,7 @@ void Kernel_ArchYield( uint32 psw )
 /*-------------------------------------------------------------------------------------------------
     OSTM0_Start
 -------------------------------------------------------------------------------------------------*/
-OSTM_Result OSTM0_Start( uint32 compare )
+uint32 OSTM0_Start( uint32 compare )
 {
     timerCompare = compare;
     return timerResult;
@@ -247,8 +375,8 @@ int main( void )
     uint32 frame;
     uint32 * tickFrame;
     uint8 i;
-    Kernel_Mutex first = KERNEL_MUTEX_INITIALIZER;
-    Kernel_Mutex second = KERNEL_MUTEX_INITIALIZER;
+    Mutex first = Mutex_INITIALIZER;
+    Mutex second = Mutex_INITIALIZER;
 
     constructorEvent.waitersHead = &threads[ 0 ];
     constructorEvent.waitersTail = &threads[ 1 ];
@@ -258,11 +386,11 @@ int main( void )
     assert( constructorEvent.waitersTail == NULL );
     assert( constructorEvent.signaled == 0U );
     assert( Kernel_IsThreadContext( ) == 0U );
-    assert( Kernel_Create( TestThread, 4U ) == KERNEL_INVALID );
-    assert( Kernel_Create( TestThread, 255U ) == KERNEL_INVALID );
+    assert( Kernel_CreateThread( TestThread, 4U ) == KERNEL_INVALID );
+    assert( Kernel_CreateThread( TestThread, 255U ) == KERNEL_INVALID );
     for ( i = 0U; i < KERNEL_PRIORITY_LEVELS; i ++ )
     {
-        assert( Kernel_Create( TestThread, ( uint8 )( 3U - i ) ) == KERNEL_OK );
+        assert( Kernel_CreateThread( TestThread, ( uint8 )( 3U - i ) ) == KERNEL_OK );
     }
     assert( KernelStart( ) == KERNEL_INVALID );
     assert( Kernel_IsThreadContext( ) != 0U );
@@ -281,8 +409,8 @@ int main( void )
     interruptClears = 0U;
 
     Kernel_Constructor( & constructorEvent );
-    assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
-    assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
     assert( KernelStart( ) == KERNEL_INVALID );
     exitOnUnlock = 1U;
     if ( setjmp( exitJump ) == 0 )
@@ -299,8 +427,8 @@ int main( void )
 
     Kernel_Constructor( & constructorEvent );
     assert( Kernel_GetTicks( ) == 0U );
-    assert( Kernel_Create( TestThread, 2U ) == KERNEL_OK );
-    assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 2U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
     testPsw = 0x1234U;
     timerResult = OSTM_RESULT_TIMEOUT;
     assert( KernelStart( ) == KERNEL_TIMER_ERROR );
@@ -311,16 +439,16 @@ int main( void )
     assert( RdyQueue[ 2 ].head == &threads[ 0 ] && RdyQueue[ 2 ].tail == &threads[ 0 ] );
     assert( RdyQueue[ 1 ].head == &threads[ 1 ] && RdyQueue[ 1 ].tail == &threads[ 1 ] );
     testPsw = 0U;
-    assert( Kernel_Create( TestThread, 2U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 2U ) == KERNEL_OK );
     assert( threads[ 0 ].next == &threads[ 2 ] && threads[ 2 ].next == &threads[ 0 ] );
     timerResult = OSTM_RESULT_OK;
     assert( KernelStart( ) == KERNEL_INVALID );
     assert( ExeThread == &threads[ 1 ] && running == 1U );
 
     Kernel_Constructor( & constructorEvent );
-    assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
-    assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
-    assert( Kernel_Create( TestThread, 0U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 0U ) == KERNEL_OK );
     assert( KernelStart( ) == KERNEL_INVALID );
     assert( ExeThread == &threads[ 2 ] );
 
@@ -381,9 +509,9 @@ int main( void )
     Kernel_Constructor( & constructorEvent );
     for ( i = 0U; i < KERNEL_MAX_THREADS; i ++ )
     {
-        assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
+        assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
     }
-    assert( Kernel_Create( TestThread, 1U ) == KERNEL_FULL );
+    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_FULL );
     assert( threadCount == KERNEL_MAX_THREADS );
     assert( KernelStart( ) == KERNEL_INVALID );
     assert( ExeThread == &threads[ 0 ] );
@@ -396,9 +524,9 @@ int main( void )
     assert( ExeThread == &threads[ 0 ] );
 
     Kernel_Constructor( & constructorEvent );
-    assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
-    assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
-    assert( Kernel_Create( TestThread, 0U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 0U ) == KERNEL_OK );
     timerResult = OSTM_RESULT_OK;
     assert( KernelStart( ) == KERNEL_INVALID );
     assert( ExeThread == &threads[ 2 ] );
@@ -424,8 +552,8 @@ int main( void )
     assert( tickCount == 1U && ExeThread == &threads[ 2 ] );
 
     Kernel_Constructor( & constructorEvent );
-    assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
-    assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
     assert( KernelStart( ) == KERNEL_INVALID );
     assert( KernelSleep( 1U ) == KERNEL_OK );
     assert( selectedOnYield == &threads[ 1 ] && ExeThread == &threads[ 0 ] );
@@ -433,7 +561,7 @@ int main( void )
     assert( threads[ 0 ].next == &threads[ 1 ] && threads[ 1 ].next == &threads[ 0 ] );
 
     Kernel_Constructor( & constructorEvent );
-    assert( Kernel_Create( TestThread, 0U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 0U ) == KERNEL_OK );
     assert( KernelStart( ) == KERNEL_INVALID );
     assert( KernelSleep( 1U ) == KERNEL_OK );
     assert( selectedOnYield == &idleThread );
@@ -444,8 +572,8 @@ int main( void )
         Kernel_Event event;
 
         Kernel_EventInit( &event );
-        assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
-        assert( Kernel_Create( TestThread, 0U ) == KERNEL_OK );
+        assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
+        assert( Kernel_CreateThread( TestThread, 0U ) == KERNEL_OK );
         assert( KernelStart( ) == KERNEL_INVALID );
         signalEventOnYield = &event;
         assert( Kernel_EventWait( &event, 10U ) == KERNEL_OK );
@@ -463,21 +591,22 @@ int main( void )
     ledInitializations = 0U;
     taujStarts = 0U;
     taujStops = 0U;
-    taujResult = TAUJ_RESULT_ERROR;
+    taujFailure = 1U;
     timerCompare = 0U;
-    assert( Kernel_Create( TestThread, 0U ) == KERNEL_OK );
-    assert( KernelStart( ) == KERNEL_TIMER_ERROR );
+    assert( Kernel_CreateThread( TestThread, 0U ) == KERNEL_OK );
+    if ( setjmp( exitJump ) == 0 )
+    {
+        KernelStart( );
+        assert( 0 );
+    }
     assert( running == 0U && timerCompare == 0U && ledInitializations == 0U );
-    taujResult = TAUJ_RESULT_OK;
+    taujFailure = 0U;
+    exitOnTaujFailure = 0U;
     Kernel_Constructor( & constructorEvent );
-    ledResult = LED17_RESULT_ERROR;
     timerCompare = 0U;
-    assert( Kernel_Create( TestThread, 0U ) == KERNEL_OK );
-    assert( KernelStart( ) == KERNEL_LED_ERROR );
-    assert( running == 0U && timerCompare == 0U && ledInitializations == 1U );
-    ledResult = LED17_RESULT_OK;
+    assert( Kernel_CreateThread( TestThread, 0U ) == KERNEL_OK );
     assert( KernelStart( ) == KERNEL_INVALID );
-    assert( ledInitializations == 2U && taujStarts == 1U && taujStops == 0U );
+    assert( ledInitializations == 1U && taujStarts == 1U && taujStops == 0U );
     ExeThread->state = THREAD_FINISHED;
     Kernel_RemoveCurrentThread( );
     KernelSchedule( &frame );
@@ -488,9 +617,9 @@ int main( void )
     Kernel_Constructor( & constructorEvent );
     assert( MutexLock( &first ) == KERNEL_OK );
     assert( MutexLock( &first ) == KERNEL_INVALID );
-    assert( Kernel_Create( TestThread, 3U ) == KERNEL_OK );
-    assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
-    assert( Kernel_Create( TestThread, 0U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 3U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 0U ) == KERNEL_OK );
     assert( KernelStart( ) == KERNEL_INVALID && running == 0U );
     assert( MutexUnlock( &first ) == KERNEL_OK );
     assert( KernelStart( ) == KERNEL_INVALID );
@@ -520,7 +649,8 @@ int main( void )
         assert( 0 );
     }
     assert( ExeThread == &threads[ 0 ] && threads[ 0 ].priority == 1U );
-    assert( threads[ 1 ].state == THREAD_WAITING_MUTEX && second.waitQueue.head == &threads[ 1 ] );
+    assert( threads[ 1 ].state == THREAD_WAITING_MUTEX && MtxQueue_Find( &second ) != NULL &&
+            MtxQueue_Find( &second )->head == &threads[ 1 ] );
     assert( MutexLock( &first ) == KERNEL_INVALID );
 
     threads[ 2 ].state = THREAD_READY;
@@ -534,7 +664,8 @@ int main( void )
     }
     assert( ExeThread == &threads[ 0 ] );
     assert( threads[ 0 ].priority == 0U && threads[ 1 ].priority == 0U );
-    assert( threads[ 2 ].state == THREAD_WAITING_MUTEX && first.waitQueue.head == &threads[ 2 ] );
+    assert( threads[ 2 ].state == THREAD_WAITING_MUTEX && MtxQueue_Find( &first ) != NULL &&
+            MtxQueue_Find( &first )->head == &threads[ 2 ] );
 
     mutexYieldMode = 2U;
     assert( MutexUnlock( &second ) == KERNEL_OK );
@@ -545,13 +676,13 @@ int main( void )
     assert( threads[ 1 ].priority == 1U && threads[ 2 ].priority == 0U );
     assert( MutexUnlock( &second ) == KERNEL_INVALID );
     assert( MutexUnlock( &first ) == KERNEL_OK && first.owner == NULL );
-    assert( first.waitQueue.head == NULL && first.waitQueue.tail == NULL );
+    assert( MtxQueue_Find( &first ) == NULL );
     threads[ 2 ].state = THREAD_SLEEPING;
     Kernel_RemoveReadyThread( &threads[ 2 ] );
     KernelSchedule( &frame );
     assert( ExeThread == &threads[ 1 ] );
     assert( MutexUnlock( &second ) == KERNEL_OK && second.owner == NULL );
-    assert( threads[ 1 ].ownedMutexes == NULL && threads[ 0 ].ownedMutexes == NULL );
+    assert( threads[ 1 ].ownedMutexCount == 0U && threads[ 0 ].ownedMutexCount == 0U );
 
     assert( MutexLock( &first ) == KERNEL_OK );
     threads[ 2 ].state = THREAD_READY;
@@ -564,9 +695,9 @@ int main( void )
     assert( MutexUnlock( &first ) == KERNEL_OK );
 
     Kernel_Constructor( & constructorEvent );
-    assert( Kernel_Create( TestThread, 3U ) == KERNEL_OK );
-    assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
-    assert( Kernel_Create( TestThread, 0U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 3U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 0U ) == KERNEL_OK );
     assert( KernelStart( ) == KERNEL_INVALID );
     threads[ 2 ].state = THREAD_SLEEPING;
     Kernel_RemoveReadyThread( &threads[ 2 ] );
@@ -583,7 +714,8 @@ int main( void )
         MutexLock( &first );
         assert( 0 );
     }
-    assert( first.waitQueue.head == &threads[ 1 ] && threads[ 0 ].priority == 1U );
+    assert( MtxQueue_Find( &first ) != NULL && MtxQueue_Find( &first )->head == &threads[ 1 ] &&
+            threads[ 0 ].priority == 1U );
     threads[ 2 ].state = THREAD_READY;
     Kernel_EnqueueThread( &threads[ 2 ] );
     KernelSchedule( &frame );
@@ -592,14 +724,16 @@ int main( void )
         MutexLock( &first );
         assert( 0 );
     }
-    assert( first.waitQueue.head == &threads[ 1 ] && first.waitQueue.tail == &threads[ 2 ] );
+    assert( MtxQueue_Find( &first ) != NULL && MtxQueue_Find( &first )->head == &threads[ 1 ] &&
+            MtxQueue_Find( &first )->tail == &threads[ 2 ] );
     assert( threads[ 0 ].priority == 0U );
     mutexYieldMode = 2U;
     assert( MutexUnlock( &first ) == KERNEL_OK );
-    assert( first.owner == &threads[ 2 ] && first.waitQueue.head == &threads[ 1 ] );
+    assert( first.owner == &threads[ 2 ] && MtxQueue_Find( &first ) != NULL &&
+            MtxQueue_Find( &first )->head == &threads[ 1 ] );
     assert( ExeThread == &threads[ 2 ] && threads[ 0 ].priority == 3U );
     assert( MutexUnlock( &first ) == KERNEL_OK );
-    assert( first.owner == &threads[ 1 ] && first.waitQueue.head == NULL && first.waitQueue.tail == NULL );
+    assert( first.owner == &threads[ 1 ] && MtxQueue_Find( &first ) == NULL );
     threads[ 2 ].state = THREAD_SLEEPING;
     Kernel_RemoveReadyThread( &threads[ 2 ] );
     KernelSchedule( &frame );
@@ -607,9 +741,9 @@ int main( void )
     assert( MutexUnlock( &first ) == KERNEL_OK && first.owner == NULL );
 
     Kernel_Constructor( & constructorEvent );
-    assert( Kernel_Create( TestThread, 3U ) == KERNEL_OK );
-    assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
-    assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 3U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
     assert( KernelStart( ) == KERNEL_INVALID );
     threads[ 1 ].state = THREAD_SLEEPING;
     Kernel_RemoveReadyThread( &threads[ 1 ] );

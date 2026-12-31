@@ -7,16 +7,16 @@
 #include "type.h"
 
 /*-------------------------------------------------------------------------------------------------
-    OSTM_Result
+    result
 -------------------------------------------------------------------------------------------------*/
-typedef enum
+enum
 {
     OSTM_RESULT_OK = 0,
     OSTM_RESULT_TIMEOUT
-} OSTM_Result;
+};
 
-OSTM_Result OSTM0_Start(uint32 compare);
-OSTM_Result OSTM0_Stop(void);
+uint32 OSTM0_Start(uint32 compare);
+uint32 OSTM0_Stop(void);
 void OSTM0_ClearInterrupt(void);
 
 #endif

@@ -11,11 +11,53 @@
 -------------------------------------------------------------------------------------------------*/
 #include    "type.h"
 #include    "Debug.h"
+#include    "Kernel.h"
+#include    "LCD2004.h"
+#include    "RIIC.h"
+#include    "RLIN3.h"
 #include    "VDI.h"
 
 /*-------------------------------------------------------------------------------------------------
-    define
+    object
 -------------------------------------------------------------------------------------------------*/
+static Debug * debugDevice;
+static Debug_ReceiveHandler receiveHandler;
+static Debug usbDebug;
+static LCD2004 debugLcd;
+static RLIN3 usb;
+static RIIC lcdBus;
+
+/*-------------------------------------------------------------------------------------------------
+    Debug_GetInstance
+-------------------------------------------------------------------------------------------------*/
+Debug *Debug_GetInstance( void )
+{
+    return &usbDebug;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Debug_GetDisplay
+-------------------------------------------------------------------------------------------------*/
+LCD2004 *Debug_GetDisplay( void )
+{
+    return &debugLcd;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Debug_GetSerial
+-------------------------------------------------------------------------------------------------*/
+RLIN3 *Debug_GetSerial( void )
+{
+    return &usb;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Debug_GetLcdBus
+-------------------------------------------------------------------------------------------------*/
+RIIC *Debug_GetLcdBus( void )
+{
+    return &lcdBus;
+}
 
 /*-------------------------------------------------------------------------------------------------
     Debug_Constructor
@@ -28,9 +70,11 @@ void    Debug_Constructor( Debug *this , VDI *device )
 /*-------------------------------------------------------------------------------------------------
     Debug_Transmit
 -------------------------------------------------------------------------------------------------*/
-uint32  Debug_Transmit( Debug * this , const char * text )
+uint32  Debug_Transmit( Debug * this , const char *text )
 {
-    return  VDI_Transmit( this->device , text );
+    VDI_Transmit( this->device , text );
+
+    return  0;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -39,4 +83,31 @@ uint32  Debug_Transmit( Debug * this , const char * text )
 uint32 Debug_Receive( Debug * this, char * text, uint32 size )
 {
     return  VDI_Receive( this->device , text , size );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Kernel_DebugConfigure
+-------------------------------------------------------------------------------------------------*/
+void Kernel_DebugConfigure( Debug * debug, Debug_ReceiveHandler handler )
+{
+    debugDevice = debug;
+    receiveHandler = handler;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Kernel_Debug
+-------------------------------------------------------------------------------------------------*/
+void Kernel_Debug( void )
+{
+    char message[ 80 ];
+
+    for ( ; ; )
+    {
+        if ( Debug_Receive( debugDevice, message, sizeof( message ) ) != VDI_OK )
+        {
+            Kernel_Fail( );
+            return;
+        }
+        receiveHandler( message );
+    }
 }

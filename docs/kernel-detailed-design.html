@@ -21,6 +21,25 @@
     th { background:var(--panel); }
     code,pre { font-family:Consolas,"Cascadia Code",monospace; }
     pre { padding:16px; overflow:auto; border:1px solid var(--line); border-radius:10px; background:#fbfcfe; }
+    .diagram { overflow-x:auto; margin:16px 0 24px; }
+    .diagram svg { display:block; min-width:850px; width:100%; height:auto; }
+    .diagram .box { fill:#f3f6fb; stroke:#a7b6cc; stroke-width:1.5; }
+    .diagram .heading { fill:#172033; font:600 16px "Segoe UI","Yu Gothic UI",Meiryo,sans-serif; }
+    .diagram .label { fill:#172033; font:13px Consolas,"Yu Gothic UI",Meiryo,monospace; }
+    .diagram .relation { fill:#526078; font:12px "Segoe UI","Yu Gothic UI",Meiryo,sans-serif; }
+    .diagram .arrow { fill:none; stroke:#526078; stroke-width:1.5; }
+    .call-forest { overflow-x:auto; padding:12px 16px; border:1px solid var(--line); border-radius:10px; background:#fbfcfe; }
+    .call-tree, .call-tree ul { margin:0; padding:0; list-style:none; }
+    .call-tree { display:table; white-space:nowrap; }
+    .call-tree > li + li { margin-top:20px; }
+    .call-tree ul { margin-left:16px; padding-left:24px; }
+    .call-tree ul > li { position:relative; padding:3px 0; }
+    .call-tree ul > li::before { content:""; position:absolute; left:-24px; top:0; bottom:0; border-left:2px solid #879bb7; }
+    .call-tree ul > li:last-child::before { bottom:auto; height:17px; }
+    .call-tree ul > li::after { content:""; position:absolute; left:-24px; top:17px; width:24px; border-top:2px solid #879bb7; }
+    .call-node { display:inline-block; padding:3px 9px; border:1px solid #a7b6cc; border-radius:5px; background:#fff; line-height:20px; }
+    .call-node.indirect { border-style:dashed; }
+    .call-condition { margin-left:8px; color:var(--muted); font-size:.85rem; }
     .small { font-size:.92rem; }
     @media (max-width:640px) { main { padding:24px 14px 48px; } th,td { padding:7px; } }
   </style>
@@ -29,31 +48,322 @@
 <main>
   <header>
     <h1>MinepyonRT カーネル 詳細設計書</h1>
-    <p class="lead">TCB、状態遷移、選択アルゴリズム、tick、初期コンテキスト、割込み処理を記述する。</p>
-    <div class="meta"><strong>主要実装:</strong> <code>src/Kernel/Kernel.c</code> / <code>src/Kernel/Context.asm</code> / <code>src/MCAL/OSTM/OSTM.c</code><br>
+    <p class="lead">現在の実装に基づき、スレッド管理、同期、タイマ、コンテキスト切替およびデバッグ処理を記述する。</p>
+    <div class="meta"><strong>主要実装:</strong> <code>src/Kernel/Kernel.c</code> / <code>src/Kernel/Context.asm</code> / <code>src/Kernel/Mutex/</code> / <code>src/Kernel/Debug/</code><br>
       <strong>割込みベクタ:</strong> <code>src/MCAL/boot.asm</code>（EIチャネル84）</div>
     <nav aria-label="設計書"><a href="kernel-architecture.html">アーキテクチャ設計書</a><a href="kernel-basic-design.html">基本設計書</a></nav>
   </header>
+
+  <section>
+    <h2>オブジェクト構成図</h2>
+    <p>矢印は保持するポインタまたは参照関係を示す。イベント、ミューテックス、デバッグオブジェクトおよびVDIデバイスは呼出し側で用意する。</p>
+    <div class="diagram">
+      <svg viewBox="0 0 1020 555" role="img" aria-labelledby="object-title object-desc">
+        <title id="object-title">カーネルのオブジェクト構成図</title>
+        <desc id="object-desc">カーネルの静的データ、TCB、同期オブジェクト、およびデバッグオブジェクトとVDIの参照関係。</desc>
+        <defs>
+          <marker id="object-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#526078"/></marker>
+        </defs>
+        <rect class="box" x="10" y="35" width="285" height="185" rx="8"/>
+        <text class="heading" x="25" y="59">Kernel.c の静的データ</text>
+        <text class="label" x="25" y="86">threads[32], idleThread</text>
+        <text class="label" x="25" y="109">bootThread, ExeThread</text>
+        <text class="label" x="25" y="132">RdyQueue[4] (head / tail)</text>
+        <text class="label" x="25" y="155">stacks[33][256], tickCount</text>
+        <text class="label" x="25" y="178">running, threadCount</text>
+        <text class="label" x="25" y="201">ledTimer (TAUJ), ledTimerActive</text>
+
+        <rect class="box" x="375" y="35" width="270" height="185" rx="8"/>
+        <text class="heading" x="390" y="59">TCB</text>
+        <text class="label" x="390" y="86">frame → stacks 内のフレーム</text>
+        <text class="label" x="390" y="109">next / waitNext → TCB</text>
+        <text class="label" x="390" y="132">state, priority, wakeTick</text>
+        <text class="label" x="390" y="155">waitingMutex / ownedMutexes</text>
+        <text class="label" x="390" y="178">waitingEvent / waitResult</text>
+        <text class="label" x="390" y="201">sliceRemaining, その他</text>
+
+        <rect class="box" x="725" y="35" width="285" height="185" rx="8"/>
+        <text class="heading" x="740" y="59">同期オブジェクト</text>
+        <text class="label" x="740" y="86">Mutex</text>
+        <text class="label" x="755" y="109">owner, waitQueue, nextOwned</text>
+        <text class="label" x="740" y="145">Kernel_Event</text>
+        <text class="label" x="755" y="168">waitersHead / waitersTail</text>
+        <text class="label" x="755" y="191">signaled</text>
+
+        <path class="arrow" d="M 295 114 H 375" marker-end="url(#object-arrow)"/>
+        <text class="relation" x="302" y="105">参照</text>
+        <path class="arrow" d="M 645 130 H 725" marker-end="url(#object-arrow)"/>
+        <text class="relation" x="655" y="121">待機・所有</text>
+        <path class="arrow" d="M 725 195 H 645" marker-end="url(#object-arrow)"/>
+        <text class="relation" x="654" y="186">所有者・待機者</text>
+
+        <rect class="box" x="10" y="285" width="285" height="120" rx="8"/>
+        <text class="heading" x="25" y="309">Debug.c の静的参照</text>
+        <text class="label" x="25" y="341">debugDevice: Debug *</text>
+        <text class="label" x="25" y="370">receiveHandler: 関数ポインタ</text>
+
+        <rect class="box" x="375" y="285" width="270" height="120" rx="8"/>
+        <text class="heading" x="390" y="309">Debug オブジェクト</text>
+        <text class="label" x="390" y="341">device: VDI *</text>
+        <text class="relation" x="390" y="370">アプリケーションが生成・保持</text>
+
+        <rect class="box" x="725" y="285" width="285" height="120" rx="8"/>
+        <text class="heading" x="740" y="309">VDI デバイス</text>
+        <text class="label" x="740" y="341">Transmit / Receive</text>
+        <text class="relation" x="740" y="370">例: usb.vdi (RLIN3)</text>
+
+        <rect class="box" x="375" y="465" width="270" height="65" rx="8"/>
+        <text class="heading" x="390" y="490">受信ハンドラ</text>
+        <text class="relation" x="390" y="513">例: DisplayReceivedDebug</text>
+
+        <path class="arrow" d="M 295 337 H 375" marker-end="url(#object-arrow)"/>
+        <path class="arrow" d="M 645 337 H 725" marker-end="url(#object-arrow)"/>
+        <path class="arrow" d="M 185 405 V 497 H 375" marker-end="url(#object-arrow)"/>
+        <text class="relation" x="199" y="482">関数参照</text>
+      </svg>
+    </div>
+    <p class="small">READYキューはREADY状態のTCBを参照する。ミューテックスとイベントの待機キューもTCBを参照するが、アイドルTCBはREADYキューに入らない。デバッグの静的参照は<code>Kernel_DebugConfigure</code>で設定する。</p>
+  </section>
+
+  <section>
+    <h2>関数 Call Tree</h2>
+    <p>線で結ばれた各関数は、上位の箱の関数から呼び出される。破線枠は関数ポインタ経由の呼出し例、右側の注記は呼出し条件を示す。兄弟の箱は呼出し順や同一経路での実行を保証しない。</p>
+    <p class="small">主要な呼出しを表示し、ロック／アンロック、一部のエラー処理および下位ドライバ内部は省略する。アセンブリからの呼出しも含む。</p>
+
+    <h3>起動・スレッド登録</h3>
+    <div class="call-forest">
+      <ul class="call-tree">
+        <li><code class="call-node">Kernel_Constructor</code>
+          <ul>
+            <li><code class="call-node">Kernel_EventInit</code></li>
+            <li><code class="call-node">MCAL_Constructor</code>
+              <ul>
+                <li><code class="call-node">STBC_Constructor</code></li>
+                <li><code class="call-node">CGC_Constructor</code></li>
+                <li><code class="call-node">ICU_Constructor</code></li>
+              </ul>
+            </li>
+          </ul>
+        </li>
+        <li><code class="call-node">Kernel_CreateThread</code>
+          <ul>
+            <li><code class="call-node">Kernel_SetupThread</code>
+              <ul><li><code class="call-node">Kernel_ArchInitFrame</code></li></ul>
+            </li>
+            <li><code class="call-node">Kernel_PushThread</code><span class="call-condition">遅延なし</span></li>
+          </ul>
+        </li>
+        <li><code class="call-node">Kernel_Start</code>
+          <ul>
+            <li><code class="call-node">Kernel_Dispatcher</code></li>
+            <li><code class="call-node">Kernel_SetupThread</code>
+              <ul><li><code class="call-node">Kernel_ArchInitFrame</code></li></ul>
+            </li>
+            <li><code class="call-node">TAUJ_Constructor</code></li>
+            <li><code class="call-node">TAUJ_Initialize</code></li>
+            <li><code class="call-node">LED17_Initialize</code></li>
+            <li><code class="call-node">STBC_Wakeup</code></li>
+            <li><code class="call-node">TAUJ_Start</code></li>
+            <li><code class="call-node">OSTM0_Start</code></li>
+            <li><code class="call-node">TAUJ_Stop</code><span class="call-condition">タイマ開始失敗時</span></li>
+            <li><code class="call-node">Kernel_ArchStart</code></li>
+          </ul>
+        </li>
+      </ul>
+    </div>
+
+    <h3>待機・tick・割込み</h3>
+    <div class="call-forest">
+      <ul class="call-tree">
+        <li><code class="call-node">Kernel_Wait</code>
+          <ul>
+            <li><code class="call-node">Kernel_RemoveExeThread</code>
+              <ul><li><code class="call-node">Kernel_RemoveReadyThread</code></li></ul>
+            </li>
+            <li><code class="call-node">Kernel_Yield</code>
+              <ul><li><code class="call-node">KernelSchedule</code>
+                <ul><li><code class="call-node">Kernel_Dispatcher</code></li></ul>
+              </li></ul>
+            </li>
+          </ul>
+        </li>
+        <li><code class="call-node">Kernel_TickEntry</code><span class="call-condition">OSTM割込み入口</span>
+          <ul><li><code class="call-node">KernelTick</code>
+            <ul>
+              <li><code class="call-node">OSTM0_ClearInterrupt</code></li>
+              <li><code class="call-node">Kernel_EventRemoveWaiter</code><span class="call-condition">イベント待ち期限到達</span></li>
+              <li><code class="call-node">Kernel_PushThread</code><span class="call-condition">待機解除</span></li>
+              <li><code class="call-node">Kernel_RotateThread</code><span class="call-condition">スライス終了</span></li>
+              <li><code class="call-node">Kernel_Dispatcher</code></li>
+            </ul>
+          </li></ul>
+        </li>
+        <li><code class="call-node">ICU_Dispatcher</code><span class="call-condition">一般EI割込み入口</span>
+          <ul>
+            <li><code class="call-node">ICU_Handler</code>
+              <ul><li><code class="call-node indirect">ButtonInterrupt</code><span class="call-condition">callbackの登録例</span>
+                <ul><li><code class="call-node">Kernel_EventSignalFromISR</code>
+                  <ul><li><code class="call-node">Kernel_PushThread</code><span class="call-condition">待機者あり</span></li></ul>
+                </li></ul>
+              </li></ul>
+            </li>
+            <li><code class="call-node">Kernel_InterruptExit</code>
+              <ul><li><code class="call-node">Kernel_Dispatcher</code></li></ul>
+            </li>
+          </ul>
+        </li>
+        <li><code class="call-node">Kernel_EventWait</code>
+          <ul>
+            <li><code class="call-node">Kernel_RemoveExeThread</code><span class="call-condition">待機する場合</span>
+              <ul><li><code class="call-node">Kernel_RemoveReadyThread</code></li></ul>
+            </li>
+            <li><code class="call-node">Kernel_Yield</code><span class="call-condition">待機する場合</span>
+              <ul><li><code class="call-node">KernelSchedule</code>
+                <ul><li><code class="call-node">Kernel_Dispatcher</code></li></ul>
+              </li></ul>
+            </li>
+          </ul>
+        </li>
+      </ul>
+    </div>
+
+    <h3>ミューテックス</h3>
+    <div class="call-forest">
+      <ul class="call-tree">
+        <li><code class="call-node">MutexLock</code>
+          <ul>
+            <li><code class="call-node">MutexQueue_Enqueue</code><span class="call-condition">競合時</span></li>
+            <li><code class="call-node">Kernel_RemoveReadyThread</code><span class="call-condition">競合時</span></li>
+            <li><code class="call-node">Kernel_UpdatePriority</code><span class="call-condition">競合時</span>
+              <ul>
+                <li><code class="call-node">MutexQueue_HighestPriority</code></li>
+                <li><code class="call-node">Kernel_RemoveReadyThread</code><span class="call-condition">READY時に優先度変更</span></li>
+                <li><code class="call-node">Kernel_PushThread</code><span class="call-condition">READY時に優先度変更</span></li>
+              </ul>
+            </li>
+            <li><code class="call-node">Kernel_Yield</code><span class="call-condition">競合時</span>
+              <ul><li><code class="call-node">KernelSchedule</code>
+                <ul><li><code class="call-node">Kernel_Dispatcher</code></li></ul>
+              </li></ul>
+            </li>
+          </ul>
+        </li>
+        <li><code class="call-node">MutexUnlock</code>
+          <ul>
+            <li><code class="call-node">MutexQueue_Dequeue</code><span class="call-condition">カーネル起動後</span></li>
+            <li><code class="call-node">Kernel_PushThread</code><span class="call-condition">待機者あり</span></li>
+            <li><code class="call-node">Kernel_UpdatePriority</code><span class="call-condition">カーネル起動後</span>
+              <ul>
+                <li><code class="call-node">MutexQueue_HighestPriority</code></li>
+                <li><code class="call-node">Kernel_RemoveReadyThread</code><span class="call-condition">READY時に優先度変更</span></li>
+                <li><code class="call-node">Kernel_PushThread</code><span class="call-condition">READY時に優先度変更</span></li>
+              </ul>
+            </li>
+            <li><code class="call-node">Kernel_Dispatcher</code><span class="call-condition">カーネル起動後</span></li>
+            <li><code class="call-node">Kernel_Yield</code><span class="call-condition">切替が必要な場合</span>
+              <ul><li><code class="call-node">KernelSchedule</code>
+                <ul><li><code class="call-node">Kernel_Dispatcher</code></li></ul>
+              </li></ul>
+            </li>
+          </ul>
+        </li>
+      </ul>
+    </div>
+
+    <h3>デバッグ</h3>
+    <div class="call-forest">
+      <ul class="call-tree">
+        <li><code class="call-node">Kernel_Debug</code>
+          <ul>
+            <li><code class="call-node">Debug_Receive</code>
+              <ul><li><code class="call-node">VDI_Receive</code>
+                <ul>
+                  <li><code class="call-node indirect">RLIN3_Receive</code><span class="call-condition">device-&gt;Receiveの登録例</span></li>
+                  <li><code class="call-node">VDI_CheckResult</code>
+                    <ul><li><code class="call-node">KernelFail</code><span class="call-condition">VDIエラー時</span></li></ul>
+                  </li>
+                </ul>
+              </li></ul>
+            </li>
+            <li><code class="call-node">KernelFail</code><span class="call-condition">受信失敗時</span></li>
+            <li><code class="call-node indirect">DisplayReceivedDebug</code><span class="call-condition">受信成功時、receiveHandlerの登録例</span>
+              <ul><li><code class="call-node">WriteLcd</code></li></ul>
+            </li>
+          </ul>
+        </li>
+        <li><code class="call-node">Debug_Transmit</code>
+          <ul><li><code class="call-node">VDI_Transmit</code>
+            <ul>
+              <li><code class="call-node indirect">RLIN3_Transmit</code><span class="call-condition">device-&gt;Transmitの登録例</span></li>
+              <li><code class="call-node">VDI_CheckResult</code>
+                <ul><li><code class="call-node">KernelFail</code><span class="call-condition">VDIエラー時</span></li></ul>
+              </li>
+            </ul>
+          </li></ul>
+        </li>
+        <li><code class="call-node">Debug_Constructor</code><span class="call-condition">デバイスポインタを設定</span></li>
+        <li><code class="call-node">Kernel_DebugConfigure</code><span class="call-condition">デバッグ・ハンドラ参照を設定</span></li>
+      </ul>
+    </div>
+
+    <h3>DeepSTOP・復帰</h3>
+    <div class="call-forest">
+      <ul class="call-tree">
+        <li><code class="call-node">Kernel_Deepstop</code>
+          <ul>
+            <li><code class="call-node">STBC_DeepstopPending</code></li>
+            <li><code class="call-node">STBC_DisarmDeepstop</code><span class="call-condition">起床検出時</span></li>
+            <li><code class="call-node">RIIC_Stop</code></li>
+            <li><code class="call-node">RLIN3_Stop</code></li>
+            <li><code class="call-node">RLIN3_PrepareDeepstop</code></li>
+            <li><code class="call-node">Kernel_StopLedTimer</code>
+              <ul>
+                <li><code class="call-node">Kernel_IsThreadContext</code></li>
+                <li><code class="call-node">TAUJ_Stop</code></li>
+              </ul>
+            </li>
+            <li><code class="call-node">OSTM0_Stop</code></li>
+            <li><code class="call-node">CGC_PrepareDeepstop</code></li>
+            <li><code class="call-node">CGC_CancelDeepstop</code><span class="call-condition">クロック準備後の起床検出時</span></li>
+            <li><code class="call-node">OSTM0_Start</code><span class="call-condition">クロック準備後の起床検出時</span></li>
+            <li><code class="call-node">Kernel_Wakeup</code><span class="call-condition">周辺停止後の起床検出時</span>
+              <ul>
+                <li><code class="call-node">Kernel_ResumeLedTimer</code>
+                  <ul>
+                    <li><code class="call-node">Kernel_IsThreadContext</code></li>
+                    <li><code class="call-node">TAUJ_Start</code></li>
+                  </ul>
+                </li>
+                <li><code class="call-node">RLIN3_Resume</code></li>
+                <li><code class="call-node">RIIC_Resume</code></li>
+              </ul>
+            </li>
+            <li><code class="call-node">STBC_Deepstop</code><span class="call-condition">起床未検出時</span></li>
+          </ul>
+        </li>
+      </ul>
+    </div>
+  </section>
 
   <section>
     <h2>1. 管理データ</h2>
     <table>
       <thead><tr><th>項目</th><th>型・容量</th><th>用途</th></tr></thead>
       <tbody>
-        <tr><td><code>thread0</code>～<code>thread3</code>、<code>idleThread</code></td><td><code>TCB</code> × 5</td><td>個別に静的確保した4ユーザー + 1アイドルの制御ブロック</td></tr>
-        <tr><td><code>threadQueue</code></td><td><code>ThreadQueue</code></td><td>登録されたTCBの循環キュー。headから選択走査する</td></tr>
-        <tr><td><code>freeThreads</code></td><td><code>TCB *</code></td><td>未登録のユーザー用TCBの先頭</td></tr>
+        <tr><td><code>threads</code>、<code>idleThread</code>、<code>bootThread</code></td><td><code>TCB[32]</code>、<code>TCB</code> × 2</td><td>ユーザー、アイドル、起動前のミューテックス所有者。静的確保し、動的割当ては行わない</td></tr>
+        <tr><td><code>RdyQueue</code></td><td><code>ThreadQueue[4]</code></td><td>優先度ごとのREADYスレッドの循環キュー。各キューはheadとtailを持つ</td></tr>
         <tr><td><code>TCB.frame</code></td><td><code>uint32 *</code></td><td>保存済みCPUコンテキストの先頭</td></tr>
-        <tr><td><code>TCB.wakeTick</code></td><td><code>uint32</code></td><td>Sleep解除対象tick。READY/FINISHED時は参照しない</td></tr>
-        <tr><td><code>TCB.priority</code></td><td><code>uint8</code></td><td>数値が小さいほど高優先度。アイドルは255</td></tr>
-        <tr><td><code>TCB.state</code></td><td><code>volatile ThreadState</code></td><td>READY / SLEEPING / FINISHED</td></tr>
-        <tr><td><code>TCB.next</code></td><td><code>TCB *</code></td><td>キュー内の次のTCB。未登録時は空きリストの次のTCB</td></tr>
+        <tr><td><code>TCB.wakeTick</code></td><td><code>uint32</code></td><td>スリープまたは有限時間イベント待ちの期限</td></tr>
+        <tr><td><code>TCB.basePriority</code>、<code>TCB.priority</code></td><td><code>uint8</code></td><td>基本優先度と、優先度継承を反映した実効優先度。0が最高、ユーザーは0～3、アイドルは255</td></tr>
+        <tr><td><code>TCB.state</code></td><td><code>volatile ThreadState</code></td><td>READY、SLEEPING、WAITING_MUTEX、WAITING_EVENT、FINISHED</td></tr>
+        <tr><td><code>TCB.next</code>、<code>TCB.waitNext</code></td><td><code>TCB *</code></td><td>それぞれREADYキュー、ミューテックスまたはイベントの待機キューに使用する</td></tr>
         <tr><td><code>TCB.sliceRemaining</code></td><td><code>uint32</code></td><td>残りタイムスライス（1 ms tick単位）</td></tr>
-        <tr><td><code>stacks</code></td><td><code>uint64[5][256]</code></td><td>各スレッド2 KiBのスタック領域</td></tr>
+        <tr><td>待機・所有情報</td><td>TCBの<code>waitingMutex</code>、<code>waitingEvent</code>、<code>waitResult</code>、<code>waitTimeoutEnabled</code>、<code>ownedMutexes</code></td><td>待機対象、イベントの結果・期限有効状態、所有するミューテックスの連結リスト</td></tr>
+        <tr><td><code>stacks</code></td><td><code>uint64[33][256]</code></td><td>ユーザー最大32本とアイドル1本の各2 KiBスタック領域。起動前TCBには割り当てない</td></tr>
         <tr><td><code>threadCount</code></td><td><code>uint8</code></td><td>登録されたユーザースレッド数。アイドルを含まない</td></tr>
-        <tr><td><code>currentThread</code></td><td><code>TCB * volatile</code></td><td>現在実行中またはtick処理対象のTCB</td></tr>
-        <tr><td><code>running</code></td><td><code>volatile uint8</code></td><td>KernelStart後のSleep/Create判定</td></tr>
-        <tr><td><code>tickCount</code></td><td><code>uint32</code></td><td>tickごとにインクリメント。桁あふれを許容</td></tr>
+        <tr><td><code>ExeThread</code></td><td><code>TCB * volatile</code></td><td>現在実行中またはtick処理対象のTCB</td></tr>
+        <tr><td><code>running</code>、<code>tickCount</code></td><td><code>volatile uint8</code>、<code>volatile uint32</code></td><td>起動状態とtick数。tickは2<sup>32</sup>でラップする</td></tr>
+        <tr><td><code>ledTimer</code>、<code>ledTimerActive</code></td><td><code>TAUJ</code>、<code>uint8</code></td><td>カーネル所有のLEDタイマと動作状態</td></tr>
       </tbody>
     </table>
   </section>
@@ -63,40 +373,42 @@
     <table>
       <thead><tr><th>現在状態</th><th>イベント</th><th>次状態</th><th>処理</th></tr></thead>
       <tbody>
-        <tr><td>未登録</td><td>Kernel_Create成功</td><td>READY</td><td>初期スタックフレームを作成し、優先度設定</td></tr>
-        <tr><td>READY</td><td>KernelDispatcherで選択</td><td>READY</td><td>実行開始／tick復帰先となる</td></tr>
-        <tr><td>READY（実行中）</td><td>KernelSleep(ticks)</td><td>SLEEPING</td><td><code>wakeTick = tickCount + ticks</code></td></tr>
-        <tr><td>SLEEPING</td><td>tickで起床条件成立</td><td>READY</td><td><code>(int32)(tickCount - wakeTick) &gt;= 0</code></td></tr>
-        <tr><td>READY（実行中）</td><td>スレッド関数がreturn</td><td>FINISHED</td><td>割込み禁止区間で状態を更新後、戻らないループへ</td></tr>
-        <tr><td>FINISHED</td><td>tick</td><td>FINISHED</td><td>選択候補から除外。TCB／スタックの再利用なし</td></tr>
+        <tr><td>未登録</td><td><code>Kernel_CreateThread</code></td><td>READY</td><td>フレームを初期化してREADYキューへ追加</td></tr>
+        <tr><td>READY（実行中）</td><td><code>Kernel_Wait(ticks)</code></td><td>SLEEPING</td><td>期限を設定しREADYキューから除外して切替</td></tr>
+        <tr><td>SLEEPING</td><td>tickで期限到達</td><td>READY</td><td><code>(int32)(tickCount - wakeTick) &gt;= 0</code>で判定して追加</td></tr>
+        <tr><td>READY（実行中）</td><td>所有中ミューテックスを取得 / 未シグナルのイベントを待機</td><td>WAITING_MUTEX / WAITING_EVENT</td><td>各待機キューへ追加し、READYキューから除外して切替</td></tr>
+        <tr><td>WAITING_MUTEX</td><td>所有者が解放</td><td>READY</td><td>選ばれた待機者へ所有権を移し、READYキューへ追加</td></tr>
+        <tr><td>WAITING_EVENT</td><td>シグナル / 有限待ち期限到達</td><td>READY</td><td>待機キューから除外し、結果をそれぞれ<code>KERNEL_OK</code> / <code>KERNEL_TIMEOUT</code>とする</td></tr>
+        <tr><td>READY（実行中）</td><td>スレッド関数がreturn</td><td>FINISHED</td><td>所有ミューテックスが残る場合は<code>KernelFail</code>。それ以外はREADYキューから除外して無限ループに入り、次の割込みで切替</td></tr>
+        <tr><td>FINISHED</td><td>以降</td><td>FINISHED</td><td>選択候補から除外。TCB／スタックの再利用なし</td></tr>
       </tbody>
     </table>
   </section>
 
   <section>
     <h2>3. スレッド選択アルゴリズム</h2>
-    <p><code>KernelDispatcher</code>は循環キューの先頭から全TCBを走査する。READYかつ現候補より優先度値が小さい場合だけ候補を置換する。スライス終了時またはSleep時には対象TCBをキュー末尾へ移動する。</p>
-    <pre><code>best = NULL
-for thread in queue, starting at head:
-    if thread.state == READY and (best == NULL or thread.priority &lt; best.priority):
-        best = thread
-return best</code></pre>
+    <p><code>Kernel_Dispatcher</code>は優先度0から3の順にREADYキューを調べ、最初の非空キューのheadを選ぶ。全キューが空なら、キューに登録しない<code>idleThread</code>を選ぶ。</p>
+    <pre><code>for priority = 0 to 3:
+    if RdyQueue[priority].head != NULL:
+        return RdyQueue[priority].head
+return idleThread</code></pre>
     <ul>
-      <li>優先度比較が厳密な小なりのため、同一優先度では走査順の最初のREADYスレッドが選ばれる。</li>
-      <li>スライス終了時またはSleep時のみ対象を末尾に移すため、高優先度スレッドの割込み後も残りスライスと巡回順を維持する。</li>
-      <li>アイドルはユーザーより低い優先度値（255）で常にREADYのため、READYユーザーがない場合に選択される。</li>
+      <li>同一優先度ではキュー先頭を選び、スライス終了時にheadとtailを進める。待機時にはキューから外し、解除時に末尾へ追加する。</li>
+      <li><code>KERNEL_TIME_SLICE_MS</code>の既定値は4。高優先度スレッドによるプリエンプトでは、割り込まれたスレッドの残りスライスと順序を維持する。</li>
+      <li><code>KernelSchedule</code>は自発的切替元のスライスを初期値に戻す。割込み終了時の<code>Kernel_InterruptExit</code>は、現在より高優先度のREADYスレッドがあれば切り替える。</li>
     </ul>
   </section>
 
   <section>
     <h2>4. tick・タイマ処理</h2>
     <h3>タイマ開始</h3>
-    <p>カーネルは比較値 <code>59999</code> を指定して <code>OSTM0_Start</code> を呼ぶ。OSTM MCALは以下のレジスタ操作を行い、失敗時の <code>OSTM_RESULT_TIMEOUT</code> はカーネル側で <code>KERNEL_TIMER_ERROR</code> に変換する。</p>
+    <p><code>Kernel_Start</code>はLED用TAUJを<code>KERNEL_TIME_SLICE_MS * 100</code> msで初期化し、LED17を初期化した後、TAUJとOSTM0を開始する。OSTMには比較値<code>59999</code>を指定する。1 ms tickはCPUCLK_Lが60 MHzであることを前提とし、実機で確認する。</p>
+    <p>OSTM MCALの開始処理は以下のとおり。タイムアウト時は<code>KernelFail</code>を呼ぶ。下位処理がエラーを返した場合、<code>Kernel_Start</code>は<code>KERNEL_TIMER_ERROR</code>を返す。</p>
     <ol>
       <li>OSTM停止要求を出し、TEが停止を示すまで上限 <code>100000</code> 回待つ。</li>
       <li>制御レジスタを設定し、比較値 <code>59999</code> を設定する。</li>
       <li>OSTM0の割込み制御レジスタを設定し、タイマを開始する。</li>
-      <li>TEが開始を示すまで同じ上限で待つ。開始待ち失敗時は割込み側を無効化し、<code>KERNEL_TIMER_ERROR</code> を返す。</li>
+      <li>TEが開始を示すまで同じ上限で待つ。開始待ち失敗時は割込み側を無効化する。</li>
     </ol>
     <table>
       <thead><tr><th>レジスタ</th><th>アドレス</th><th>コード上の用途</th></tr></thead>
@@ -114,15 +426,15 @@ return best</code></pre>
       <li><code>OSTM0_ClearInterrupt</code> を呼び、OSTM割込み状態をクリアする。</li>
       <li>割込みで中断された現在スレッドのフレームポインタをTCBに保存する。</li>
       <li><code>tickCount</code>を1加算する。</li>
-      <li>ユーザースレッドのSLEEPING状態を走査し、符号付き差分で期限到達を判定してREADYにする。</li>
-      <li>実行中READYスレッドの残りスライスを減らし、0になれば <code>KERNEL_TIME_SLICE_MS</code> に戻してキュー末尾へ移す。</li>
-      <li><code>KernelDispatcher</code>で次スレッドを決め、そのフレームポインタを返す。</li>
+      <li>ユーザースレッドを走査し、スリープまたは有限時間イベント待ちの期限を符号付き差分で判定する。イベント期限到達時は待機キューから除外し<code>KERNEL_TIMEOUT</code>を設定する。いずれもREADYキューに追加する。</li>
+      <li>実行中READYスレッドの残りスライスを減らし、0になれば <code>KERNEL_TIME_SLICE_MS</code> に戻して同優先度キューを巡回する。</li>
+      <li><code>Kernel_Dispatcher</code>で次スレッドを決め、そのフレームポインタを返す。</li>
     </ol>
-    <p class="note">符号付き差分によるdeadline判定を使うため、Sleep引数は最大 <code>0x7fffffff</code> に制限される。1 msというtick周期は比較値だけでは保証されず、実際のタイマ入力クロックで確認する。</p>
+    <p class="note">符号付き差分による期限判定を使うため、<code>Kernel_Wait</code>と有限時間イベント待ちの引数は最大<code>0x7fffffff</code> tickに制限される。<code>Kernel_GetTicks</code>は割込みを禁止してtickのスナップショットを取得する。</p>
   </section>
 
   <section>
-    <h2>5. Sleepとクリティカルセクション</h2>
+    <h2>5. 待機とクリティカルセクション</h2>
     <ol>
       <li>0、上限超過、未起動状態を <code>KERNEL_INVALID</code> とする。</li>
       <li><code>Kernel_ArchLock</code>でPSWを取得し、割込みを禁止する。</li>
@@ -130,12 +442,12 @@ return best</code></pre>
       <li>現在TCBの起床tickとSLEEPING状態を更新する。</li>
       <li>割込み禁止のまま現在のフレームを保存して他のREADYスレッドへ切り替える。起床後に保存したPSWで復帰する。</li>
     </ol>
-    <p>状態変更と割込みの競合を避けるため、起床時刻の設定、SLEEPING遷移、および次スレッドの選択は割込み禁止区間内で行う。Sleep時の切替ではtickを進めない。アイドルは低電力待機を行わない。</p>
+    <p><code>Kernel_Wait</code>の呼出し元は割込みが有効な実行中スレッドとする。状態変更と割込みの競合を避けるため、期限の設定、SLEEPING遷移、および次スレッドの選択は割込み禁止区間内で行う。自発的切替ではtickを進めない。アイドルは低電力待機を行わない。</p>
   </section>
 
   <section>
     <h2>6. RH850コンテキストフレーム</h2>
-    <p>アセンブリは144 bytes（36ワード）を確保する。tick割込みまたはSleep時に汎用レジスタ群と制御レジスタ群を保存し、<code>KernelTick</code> または <code>KernelSchedule</code> の返すフレームへ切り替えてから <code>eiret</code> する。Sleep時は呼出し戻り先と元のPSWを復帰用フレームに保存する。</p>
+    <p>アセンブリは144 bytes（36ワード）を確保する。tick割込みまたは<code>Kernel_Yield</code>による自発的切替時に汎用レジスタ群と制御レジスタ群を保存し、<code>KernelTick</code>または<code>KernelSchedule</code>の返すフレームへ切り替えてから<code>eiret</code>する。自発的切替時は呼出し戻り先と元のPSWを復帰用フレームに保存する。</p>
     <table>
       <thead><tr><th>byte offset</th><th>保存内容</th><th>用途</th></tr></thead>
       <tbody>
@@ -146,7 +458,7 @@ return best</code></pre>
         <tr><td>128</td><td>CTPC</td><td>制御レジスタ保存</td></tr>
         <tr><td>132</td><td>CTPSW</td><td>制御レジスタ保存</td></tr>
         <tr><td>136</td><td>CTBP</td><td>制御レジスタ保存</td></tr>
-        <tr><td>140</td><td>切替種別</td><td>保存時にSleepとtickの処理を選択する一時領域</td></tr>
+        <tr><td>140</td><td>切替種別</td><td><code>Context.asm</code>の保存時に自発的切替とtickの処理を選択する一時領域</td></tr>
       </tbody>
     </table>
     <p>初期フレームはスタック上端を8-byte境界に揃えた後に作成する。スレッド開始用としてr6スロットにentry関数、EIPCスロットに<code>Kernel_ThreadEntry</code>を設定し、PSW・GP・EP・CTBPを初期化する。<code>Kernel_ThreadEntry</code>はr6のentryを呼び出す。</p>
@@ -158,27 +470,64 @@ return best</code></pre>
     <table>
       <thead><tr><th>関数</th><th>判定順・処理</th><th>エラー時の状態</th></tr></thead>
       <tbody>
-        <tr><td><code>Kernel_Constructor</code></td><td>登録数、現在TCB、tick、running、キューと空きリスト、および引数イベントを初期化する</td><td>有効なイベントを渡す。TCB/スタック全体の消去はしない</td></tr>
-        <tr><td><code>Kernel_Create</code></td><td>entry/priority/runningを検査後、容量を検査。スタック初期化、TCB設定、登録数を加算</td><td>拒否時に登録数を増やさない</td></tr>
-        <tr><td><code>KernelStart</code></td><td>登録数とrunningを検査。割込みを禁止してアイドル作成、タイマ開始、キュー登録と最初のスレッド選択、running設定、ArchStart</td><td>タイマ開始失敗時はキューを変更せずPSWを復元してエラー返却。ArchStart後に戻った場合はKERNEL_INVALIDを返す</td></tr>
-        <tr><td><code>KernelSleep</code></td><td>範囲と起動状態を検査し、割込み状態を確認してからsleep遷移</td><td>無効条件でKERNEL_INVALID。拒否時は取得したPSWを復元</td></tr>
-        <tr><td><code>Kernel_ThreadEntry</code></td><td>ユーザー関数を呼び、return後に現TCBをFINISHEDにする</td><td>関数return後の再開点は無限ループ</td></tr>
+        <tr><td><code>Kernel_Constructor(event)</code></td><td>登録数、実行TCB、tick、running、LEDタイマ状態、READYキューと引数イベントを初期化し、<code>MCAL_Constructor</code>を呼ぶ</td><td>有効なイベントを渡す。TCB／スタック全体の消去はしない</td></tr>
+        <tr><td><code>Kernel_CreateThread(entry, priority)</code></td><td>優先度0～3、未起動、容量32本を確認し、フレームとTCBを初期化してREADYキューへ追加</td><td>無効優先度・起動済みは<code>KERNEL_INVALID</code>、満杯は<code>KERNEL_FULL</code>。拒否時は登録数を増やさない。有効なentryを渡す</td></tr>
+        <tr><td><code>Kernel_Start</code></td><td>登録・未起動・起動前ミューテックス未所有・READY存在を確認。アイドル作成、TAUJ／LED17初期化、STBC起床処理、TAUJ／OSTM開始、最初のスレッド選択後に<code>Kernel_ArchStart</code></td><td>条件不正は<code>KERNEL_INVALID</code>。LED初期化失敗は<code>KERNEL_LED_ERROR</code>、タイマ失敗は<code>KERNEL_TIMER_ERROR</code>。TAUJ開始以降のタイマ失敗時はTAUJ停止を試みる。ArchStartが戻れば<code>KERNEL_INVALID</code></td></tr>
+        <tr><td><code>Kernel_Wait(ticks)</code></td><td>1～<code>0x7fffffff</code>、起動状態、割込み有効を確認してSLEEPINGへ遷移し切替</td><td>無効条件で<code>KERNEL_INVALID</code>。PSW取得後の拒否時はPSWを復元する</td></tr>
+        <tr><td><code>Kernel_IsThreadContext</code></td><td>起動済み、実行TCBが非NULL・非アイドル、呼出し前のPSWで割込み有効なら1を返す</td><td>それ以外は0。取得したPSWを復元する</td></tr>
+        <tr><td><code>Kernel_StopLedTimer</code> / <code>Kernel_ResumeLedTimer</code></td><td>実行中スレッドからTAUJを停止／再開する。再開時は新しい周期を開始する</td><td>呼出し状態やタイマ状態の不正、TAUJエラーで<code>KernelFail</code>を呼ぶ</td></tr>
+        <tr><td><code>KernelFail</code> / <code>KernelAbort</code> / <code>Kernel_Destructor</code></td><td><code>KernelFail</code>は割込み禁止後、動作中のLEDタイマを停止して無限ループ。後者2つは現在空実装</td><td><code>KernelFail</code>は通常復帰しない</td></tr>
       </tbody>
     </table>
   </section>
 
   <section>
-    <h2>8. 起動・タイマ割込みの接続</h2>
-    <p><code>boot.asm</code>はリセット・例外ベクタとEIベクタテーブルを配置する。EIチャネル84のエントリは<code>_Kernel_TickEntry</code>を指し、その他はICUディスパッチャへ向く。<code>cstart.asm</code>はスタック、GP/EP、C領域初期化を行い、<code>Boot_Initialize</code>を呼んでから<code>main</code>へ移行する。</p>
-    <p><code>Boot.c</code>は保護レジスタ書込みを使い、MainOSC、PLL1、CPUクロック、周辺クロックの設定完了をポーリングする。タイムアウトや詳細なクロック異常報告は実装されていない。</p>
+    <h2>8. ミューテックス</h2>
+    <p><code>Mutex</code>は所有者、待機キュー、所有者が持つ次のミューテックスを保持する。<code>Mutex_INITIALIZER</code>で初期化し、ISRや割込み禁止中のスレッドからは呼ばない。非再帰であり、スレッド終了前およびカーネル起動前に解放する。</p>
+    <ol>
+      <li><code>MutexLock</code>は割込みを禁止し、空きなら所有者へ登録する。使用中なら所有者の待機先をたどって循環を検出し、循環または再帰取得は<code>KERNEL_INVALID</code>とする。</li>
+      <li>競合時は現在スレッドを待機キュー末尾に追加し、READYキューから除外する。所有者には全所有ミューテックスの待機者を考慮した実効優先度を設定し、待機先の所有者へ伝播してから切り替える。</li>
+      <li><code>MutexUnlock</code>は所有者を確認し、待機者の中から実効優先度が最も高いものを選ぶ。同優先度は先着順。選択者へ所有権を渡してREADYにし、元所有者と新所有者の優先度を再計算する。次の選択先が異なれば切り替える。</li>
+      <li>起動前は<code>bootThread</code>を所有者としてロック／アンロックできる。ミューテックス所有中の<code>Kernel_Start</code>は拒否される。</li>
+    </ol>
   </section>
 
   <section>
-    <h2>9. 検証範囲</h2>
-    <p><code>tests/kernel_scheduler_test.c</code>はOSTM APIを代替してスケジューラとタイマエラー伝播を検証する。<code>tests/ostm_test.c</code>は模擬レジスタを使い、OSTM開始、割込み要求クリア、停止・起動タイムアウトを検証する。</p>
-    <p>これらのテストは実RH850コンパイラ上のABI、EIベクタ、実際のOSTMレジスタ挙動、割込み周期、LCD I2C通信、実機のスタック余裕を検証しない。これらは実機試験項目として別途実施する。</p>
+    <h2>9. イベント</h2>
+    <p><code>Kernel_Event</code>は待機者のhead／tailと、待機者がいない場合のシグナル1件を保持する。使用前に<code>Kernel_EventInit</code>で初期化し、有効なポインタを渡す。</p>
+    <ul>
+      <li><code>Kernel_EventWait</code>は割込み有効な実行中の非アイドルスレッドから呼ぶ。<code>timeoutTicks == 0</code>は無期限、1～<code>0x7fffffff</code>は有限待ち。保持済みシグナルがあれば消費して直ちに<code>KERNEL_OK</code>を返す。</li>
+      <li>シグナルがなければ待機者を末尾に追加し切り替える。有限時間の期限到達時はtick処理が待機を解除し<code>KERNEL_TIMEOUT</code>を返す。</li>
+      <li><code>Kernel_EventSignalFromISR</code>は最高実効優先度の待機者を1件READYにする。同優先度は先着順。待機者がいなければシグナルを1件保持し、複数回のシグナルは累積しない。より高優先度の待機者への切替はISR終了時に行う。</li>
+      <li><code>Kernel_EventReset</code>は待機者がいなければ保持シグナルを消去する。待機者がいる場合は<code>KERNEL_INVALID</code>を返す。</li>
+    </ul>
   </section>
-  <footer class="muted small"><p>関連: <a href="../src/Kernel/Kernel.c">Kernel.c</a> · <a href="../src/Kernel/Context.asm">Context.asm</a> · <a href="../src/MCAL/boot.asm">boot.asm</a> · <a href="../src/MCAL/cstart.asm">cstart.asm</a> · <a href="../tests/kernel_scheduler_test.c">kernel_scheduler_test.c</a></p></footer>
+
+  <section>
+    <h2>10. デバッグ</h2>
+    <p><code>Debug</code>は<code>VDI *</code>を保持する。<code>Debug_Constructor</code>は指定されたポインタをそのまま保存し、<code>Debug_Transmit</code>／<code>Debug_Receive</code>はそれぞれ<code>VDI_Transmit</code>／<code>VDI_Receive</code>に委譲する。オブジェクト、デバイス、バッファなどは各APIの呼出し条件を満たす必要があり、この層でNULLチェックやコピーは行わない。</p>
+    <p><code>Kernel_DebugConfigure</code>は単一のデバッグスレッド用に<code>Debug *</code>と受信ハンドラを保存する。スレッド開始前に設定し、オブジェクトとデバイスをスレッドより長く存続させる。<code>Kernel_Debug</code>は80 byteのローカルバッファで受信を繰り返し、成功ごとにハンドラを呼ぶ。文字列の有効期間はハンドラ呼出し中に限る。受信結果が<code>VDI_OK</code>以外なら<code>KernelFail</code>を呼び、そこから戻った場合はスレッド関数を終了する。</p>
+    <p>VDI側は未設定の送受信関数や受信サイズ0、デバイスエラーに対して<code>KernelFail</code>を呼ぶ。アプリケーションでは<code>main</code>がRLIN3のVDIと受信ハンドラを設定し、遅延スレッドとして<code>Kernel_Debug</code>を登録する。受信ハンドラは先頭最大12文字をLCD表示用に整形する。</p>
+  </section>
+
+  <section>
+    <h2>11. DeepSTOPと復帰</h2>
+    <p><code>Kernel_Deepstop</code>の前に呼出し側が<code>STBC_ArmDeepstop</code>を実行する。関数は<code>Kernel_Configure</code>で設定されたRIIC、RLIN3を使用して保留中の起床イベントを確認し、未保留なら両周辺機器を停止してRLIN3のDeepSTOP準備とLEDタイマ停止を行う。準備中に起床イベントを検出した場合は必要な解除と<code>Kernel_Wakeup</code>を行い、呼出し元に戻る。</p>
+    <p>その後、割込みを禁止してOSTM停止とクロック準備を行い、再度起床イベントを確認する。検出時はクロックとOSTMを戻し、割込み状態を復元して周辺機器を再開する。未検出なら<code>STBC_Deepstop</code>へ進む。DeepSTOPからの起床はリセットによる再起動であり、<code>STBC_Deepstop</code>から戻った場合や各段階のエラーでは<code>KernelFail</code>を呼ぶ。<code>Kernel_Wakeup</code>の再開順はLEDタイマ、RLIN3、RIICである。</p>
+  </section>
+
+  <section>
+    <h2>12. 起動・割込みの接続</h2>
+    <p><code>boot.asm</code>はリセット・例外ベクタとEIベクタテーブルを配置する。EIチャネル84は<code>_Kernel_TickEntry</code>、その他は<code>_ICU_Dispatcher</code>を指す。ICUディスパッチャはフレームを保存して<code>ICU_Handler</code>を呼び、<code>Kernel_InterruptExit</code>で必要なら高優先度スレッドへ切り替えて復帰する。</p>
+    <p><code>cstart.asm</code>はスタック、GP／EP、C領域などを初期化し、<code>buttonEvent</code>を渡して<code>Kernel_Constructor</code>を呼んだ後、<code>main</code>へ移行する。<code>main</code>から戻った場合は<code>Kernel_Destructor</code>を呼び、無限ループに入る。</p>
+  </section>
+
+  <section>
+    <h2>13. 検証範囲</h2>
+    <p>ホスト向けの関連テストには<code>kernel_scheduler_test.c</code>、<code>kernel_timeslice_test.c</code>、<code>kernel_led_test.c</code>、<code>mutex_queue_test.c</code>、<code>debug_test.c</code>、<code>display_thread_test.c</code>、<code>ostm_test.c</code>がある。テストコードと実装に差異がある場合、実行結果を別途確認する。</p>
+    <p>ホストテストは実RH850コンパイラ上のABI、EIベクタ、実際のタイマ・割込み挙動、周辺機器通信、実機のスタック余裕を検証しない。これらは実機試験項目として別途実施する。</p>
+  </section>
+  <footer class="muted small"><p>関連: <a href="../src/Kernel/Kernel.c">Kernel.c</a> · <a href="../src/Kernel/Kernel.h">Kernel.h</a> · <a href="../src/Kernel/Context.asm">Context.asm</a> · <a href="../src/Kernel/Mutex/Mutex.c">Mutex.c</a> · <a href="../src/Kernel/Debug/Debug.c">Debug.c</a> · <a href="../src/MCAL/boot.asm">boot.asm</a> · <a href="../src/MCAL/cstart.asm">cstart.asm</a></p></footer>
 </main>
 </body>
 </html>

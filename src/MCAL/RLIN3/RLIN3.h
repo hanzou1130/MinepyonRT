@@ -5,7 +5,7 @@
     include
 -------------------------------------------------------------------------------------------------*/
 #include "type.h"
-#include "Kernel.h"
+#include "Kernel_Event.h"
 #include "VDI.h"
 
 /*-------------------------------------------------------------------------------------------------
@@ -32,7 +32,6 @@ typedef struct RLIN3
     Kernel_Event txEvent;
     volatile uint8 * registers;
     uint8 unit;
-    uint8 initialized;
     volatile uint8 stopped;
     volatile uint16 rxRead;
     volatile uint16 rxWrite;
@@ -53,13 +52,19 @@ typedef struct RLIN3
 /*-------------------------------------------------------------------------------------------------
     RLIN3_API
 -------------------------------------------------------------------------------------------------*/
-/* Object pointers must be valid. */
+/* Object pointers must be valid. Construct before using the device. */
 void    RLIN3_Constructor   ( RLIN3 * this, uint8 unit );
-/* Thread context only. Stop waits for transmission to finish. A pending
+/* Interrupt-enabled thread context only; lifecycle operations use the transmit
+   Mutex. Mode polling and pin setup leave interrupts enabled. Stop waits for
+   transmission to finish. A pending
    receive remains waiting; incomplete data, framing errors during resync, and
    the first line after resume are discarded. Transmits while stopped are errors. */
-uint32  RLIN3_Stop          ( RLIN3 * this );
-uint32  RLIN3_Resume        ( RLIN3 * this );
+void    RLIN3_Stop          ( RLIN3 * this );
+void    RLIN3_Wakeup        ( RLIN3 * this );
+/* Keep P0_3 in the shared RLIN30RX/INTP10 function for DeepSTOP wake-up.
+   Requires interrupt-enabled thread context and serializes with Stop/Resume.
+   INTP requires 600 ns pulses for guaranteed detection; a 3 Mbps bit is
+   about 333 ns. Wake-up data is lost: wait for restart before retransmitting. */
 uint32  RLIN3_PrepareDeepstop( RLIN3 * this );
 
 #endif

@@ -62,7 +62,7 @@ static uint8 CGC_SelectCPUClock( uint32 source )
     {
         return 0U;
     }
-    for ( wait = 0U; wait < CGC_WAIT_LIMIT; wait++ )
+    for ( wait = 0U ; wait < CGC_WAIT_LIMIT ; wait++ )
     {
         if ( ( CKSC_CPUCLKS_ACT & CGC_CPU_CLK_SOURCE_MASK ) == source )
         {
@@ -113,7 +113,7 @@ void CGC_SetHSIntOSC ( void )
 static void MainOSC_WaitOperation   ( void )
 {
     while ( ( ( MOSCE & MOSCDISTRG ) == MOSCDISTRG )
-         || ( ( MOSCE & MOSCENTRG  ) == MOSCENTRG  ) )
+         || ( ( MOSCE & MOSCENTRG  ) == MOSCENTRG ) )
     {
     }
 }
@@ -178,8 +178,8 @@ void CGC_SetMainOSC ( void )
     if ( ( MOSCS & MOSCCLKACT ) == MOSCCLKACT )
     {
         /* DeepSTOP retains AWO clock selections that can still use MainOSC. */
-        if ( ( MOSCM & 1UL ) == MAINOSC_OSC &&
-             ( MOSCC & 3UL ) == MAINOSC_16MGAIN )
+        if ( ( ( MOSCM & 1UL ) == MAINOSC_OSC )
+             && ( ( MOSCC & 3UL ) == MAINOSC_16MGAIN ) )
         {
             return;
         }
@@ -345,29 +345,51 @@ static void CGC_SetRTCA0Clock ( void )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    CGC_SetADCA0Clock
+    CGC_ConfigureADCClock
 -------------------------------------------------------------------------------------------------*/
-static void CGC_SetADCA0Clock ( void )
+uint8 CGC_ConfigureADCClock( void )
 {
-    /* ADCA0 clock domain setting */
+    uint32 wait;
+
+    if ( ( MOSCS & MOSCCLKACT ) == 0UL )
+    {
+        return 0U;
+    }
     PROTCMD0        =  _WRITE_PROTECT_COMMAND;
     CKSC_AADCAS_CTL =  ADCA0_CLK_SOURCE_MAINOSC;
     CKSC_AADCAS_CTL = ~ADCA0_CLK_SOURCE_MAINOSC;
     CKSC_AADCAS_CTL =  ADCA0_CLK_SOURCE_MAINOSC;
-
-    while ( CKSC_AADCAS_ACT != ADCA0_CLK_SOURCE_MAINOSC )
+    if ( ( PROTS0 & 1UL ) != 0UL )
     {
+        return 0U;
     }
-
+    for ( wait = 0UL ; wait < CGC_WAIT_LIMIT ; wait++ )
+    {
+        if ( CKSC_AADCAS_ACT == ADCA0_CLK_SOURCE_MAINOSC )
+        {
+            break;
+        }
+    }
+    if ( wait == CGC_WAIT_LIMIT )
+    {
+        return 0U;
+    }
     PROTCMD0        =  _WRITE_PROTECT_COMMAND;
     CKSC_AADCAD_CTL =  ADCA0_CLK_DIVIDER_1;
     CKSC_AADCAD_CTL = ~ADCA0_CLK_DIVIDER_1;
     CKSC_AADCAD_CTL =  ADCA0_CLK_DIVIDER_1;
-
-    while ( ( CKSC_AADCAD_ACT & CGC_CLK_DIVIDER_MASK ) != ADCA0_CLK_DIVIDER_1 )
+    if ( ( PROTS0 & 1UL ) != 0UL )
     {
+        return 0U;
     }
-    CKSC_AADCAD_STPM = CKSC_AADCAD_STPM_DEFAULT_VALUE | ADCA0_CLK_REQUEST_STOP;
+    for ( wait = 0UL ; wait < CGC_WAIT_LIMIT ; wait++ )
+    {
+        if ( ( CKSC_AADCAD_ACT & CGC_CLK_DIVIDER_MASK ) == ADCA0_CLK_DIVIDER_1 )
+        {
+            return 1U;
+        }
+    }
+    return 0U;
 }
 
 /*-------------------------------------------------------------------------------------------------

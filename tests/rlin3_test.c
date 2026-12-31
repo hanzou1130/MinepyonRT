@@ -12,7 +12,7 @@
 
 static volatile uint16 portRegisters[ 0x4430U / 2U ];
 static volatile uint32 portRegisters32[ 0x4C30U / 4U ];
-static ICU_Callback callbacks[ ICU_CHANNEL_MAX ];
+static ICU_CCALLBACK callbacks[ ICU_CHANNEL_MAX ];
 /*-------------------------------------------------------------------------------------------------
     WriteByte
 -------------------------------------------------------------------------------------------------*/
@@ -27,13 +27,14 @@ static void WriteByte( void * context, uint8 byte );
 #include "../src/MCAL/RLIN3/RLIN3.c"
 #include "../src/VDI/VDI.c"
 #include "../src/Kernel/Debug/Debug.c"
+#include "../src/Kernel/Interrupt.c"
 
 static char transmitted[ 16 ];
 static unsigned int transmittedCount;
 static int completeTransfer;
 static int serialLocked;
 static int receiveLocked;
-static int testContention;
+static int portLocked;
 static unsigned int serialLocks;
 static unsigned int serialUnlocks;
 static const char * pendingInput;
@@ -61,17 +62,20 @@ static void FeedInput( const char * input )
 -------------------------------------------------------------------------------------------------*/
 uint32 MutexLock( Mutex * mutex )
 {
+    assert( mockPsw == 0U );
+    if ( mutex == &portMutex )
+    {
+        assert( portLocked == 0 );
+        portLocked = 1;
+        return KERNEL_OK;
+    }
     if ( mutex == & receiveMutex )
     {
         assert( receiveLocked == 0 );
         receiveLocked = 1;
         return KERNEL_OK;
     }
-    assert( mutex == & serialMutex );
-    if ( serialLocked != 0 )
-    {
-        return KERNEL_INVALID;
-    }
+    assert( mutex == &serialMutex && serialLocked == 0 );
     serialLocked = 1;
     serialLocks ++;
     return KERNEL_OK;
@@ -82,6 +86,13 @@ uint32 MutexLock( Mutex * mutex )
 -------------------------------------------------------------------------------------------------*/
 uint32 MutexUnlock( Mutex * mutex )
 {
+    assert( mockPsw == 0U );
+    if ( mutex == &portMutex )
+    {
+        assert( portLocked != 0 );
+        portLocked = 0;
+        return KERNEL_OK;
+    }
     if ( mutex == & receiveMutex )
     {
         assert( receiveLocked != 0 );
@@ -97,7 +108,7 @@ uint32 MutexUnlock( Mutex * mutex )
 /*-------------------------------------------------------------------------------------------------
     ICU_SetCallback
 -------------------------------------------------------------------------------------------------*/
-ICU_Result ICU_SetCallback( uint16 channel, ICU_Callback callback, void * context )
+uint32 ICU_SetCallback( uint16 channel, ICU_CCALLBACK callback, void * context )
 {
     assert( context != NULL );
     assert( channel == RLIN3_TX_CHANNEL || channel == RLIN3_RX_CHANNEL ||
@@ -110,7 +121,7 @@ ICU_Result ICU_SetCallback( uint16 channel, ICU_Callback callback, void * contex
 /*-------------------------------------------------------------------------------------------------
     ICU_Enable
 -------------------------------------------------------------------------------------------------*/
-ICU_Result ICU_Enable( uint16 channel )
+uint32 ICU_Enable( uint16 channel )
 {
     assert( channel == RLIN3_TX_CHANNEL || channel == RLIN3_RX_CHANNEL ||
             channel == RLIN3_STATUS_CHANNEL );
@@ -120,7 +131,7 @@ ICU_Result ICU_Enable( uint16 channel )
 /*-------------------------------------------------------------------------------------------------
     ICU_Disable
 -------------------------------------------------------------------------------------------------*/
-ICU_Result ICU_Disable( uint16 channel )
+uint32 ICU_Disable( uint16 channel )
 {
     assert( channel == RLIN3_TX_CHANNEL || channel == RLIN3_RX_CHANNEL ||
             channel == RLIN3_STATUS_CHANNEL );
@@ -130,7 +141,7 @@ ICU_Result ICU_Disable( uint16 channel )
 /*-------------------------------------------------------------------------------------------------
     ICU_ClrRF
 -------------------------------------------------------------------------------------------------*/
-ICU_Result ICU_ClrRF( uint16 channel )
+uint32 ICU_ClrRF( uint16 channel )
 {
     assert( channel == RLIN3_TX_CHANNEL || channel == RLIN3_RX_CHANNEL ||
             channel == RLIN3_STATUS_CHANNEL );
@@ -138,9 +149,9 @@ ICU_Result ICU_ClrRF( uint16 channel )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    Kernel_ArchLock
+    Kernel_ArchDisable
 -------------------------------------------------------------------------------------------------*/
-uint32 Kernel_ArchLock( void )
+uint32 Kernel_ArchDisable( void )
 {
     uint32 previous = mockPsw;
     mockPsw = 0x20U;
@@ -148,9 +159,9 @@ uint32 Kernel_ArchLock( void )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    Kernel_ArchUnlock
+    Kernel_ArchRestore
 -------------------------------------------------------------------------------------------------*/
-void Kernel_ArchUnlock( uint32 psw )
+void Kernel_ArchRestore( uint32 psw )
 {
     mockPsw = psw;
 }
@@ -279,11 +290,6 @@ static void WriteByte( void * context, uint8 byte )
     assert( device->registers[ 0x21U ] == 0x08U );
     assert( device->registers[ 0x20U ] == 0x03U );
     assert( device->registers[ 0x10U ] == 0xA5U && device->registers[ 0x14U ] == 0xA5U );
-    if ( testContention != 0 )
-    {
-        testContention = 0;
-        assert( VDI_Transmit( & device->vdi, "other" ) == VDI_INVALID );
-    }
     device->registers[ 0x24U ] = byte;
     assert( transmittedCount < sizeof( transmitted ) );
     transmitted[ transmittedCount ++ ] = ( char )byte;
@@ -329,7 +335,6 @@ int main( void )
     registers[ 0x20U ] = 0x03U;
     registers[ 0x10U ] = 0xA5U;
     registers[ 0x14U ] = 0xA5U;
-    device.initialized = 1U;
     receiveDevice = &device;
     Kernel_EventInit( &device.rxEvent );
     Kernel_EventInit( &device.txEvent );
@@ -341,11 +346,13 @@ int main( void )
     assert( RLIN3_PrepareDeepstop( &device ) == VDI_INVALID );
     assert( failCount == previousFails + 1U );
     assert( ( REG16( 0xFFC10400UL ) & 0x000CU ) == 0x000CU );
+    assert( serialLocks == serialUnlocks && serialLocked == 0 );
+    serialLocks = 0U;
+    serialUnlocks = 0U;
 
     Debug_Constructor( &debug, &device.vdi );
-    testContention = 1;
     assert( Debug_Transmit( &debug, "Hi" ) == VDI_OK );
-    assert( testContention == 0 && transmittedCount == 2U && memcmp( transmitted, "Hi", 2U ) == 0 );
+    assert( transmittedCount == 2U && memcmp( transmitted, "Hi", 2U ) == 0 );
     assert( serialLocks == 1U && serialUnlocks == 1U && serialLocked == 0 );
     injectDuringTransmit = 1;
     assert( VDI_Transmit( &device.vdi, "0123456789" ) == VDI_OK );
@@ -364,12 +371,9 @@ int main( void )
     assert( VDI_Transmit( &device.vdi, "R" ) == VDI_OK );
     assert( transmittedCount == 14U && transmitted[ 13 ] == 'R' );
 
-    device.initialized = 0U;
-    assert( VDI_Transmit( &device.vdi, "x" ) == VDI_NOT_INITIALIZED );
+    assert( VDI_Transmit( &device.vdi, "" ) == VDI_OK );
     assert( serialLocks == serialUnlocks && serialLocked == 0 );
 
-    assert( Debug_Receive( &debug, received, sizeof( received ) ) == VDI_NOT_INITIALIZED );
-    device.initialized = 1U;
     assert( VDI_Receive( &noReceive, received, sizeof( received ) ) == VDI_INVALID );
     assert( VDI_Receive( &device.vdi, received, 0U ) == VDI_INVALID );
     FeedInput( "hello\r" );
@@ -432,8 +436,11 @@ int main( void )
             registers[ RLIN3_REG_LCUC ] == 0U );
     assert( RLIN3_PrepareDeepstop( &device ) == VDI_OK );
     assert( REG32( 0xFFC10100UL ) == 0x00040004UL );
-    assert( ( REG16( 0xFFC10400UL ) & 0x000CU ) == 0U );
+    assert( ( REG16( 0xFFC10400UL ) & 0x000CU ) == 0x0008U );
     assert( ( REG16( 0xFFC10300UL ) & 0x000CU ) == 0x0008U );
+    assert( ( REG16( 0xFFC10500UL ) & 0x0008U ) != 0U );
+    assert( ( REG16( 0xFFC10600UL ) & 0x0008U ) == 0U );
+    assert( ( REG16( 0xFFC10A00UL ) & 0x0008U ) == 0U );
     assert( RLIN3_Stop( &device ) == VDI_INVALID );
     assert( VDI_Transmit( &device.vdi, "x" ) == VDI_NOT_INITIALIZED );
     assert( RLIN3_Resume( &device ) == VDI_TIMEOUT );

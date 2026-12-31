@@ -1,3 +1,11 @@
+/*-------------------------------------------------------------------------------------------------
+    LAYER   :
+    FILE    :   Type.h
+    CPU     :
+    RTOS    :   MinepyonRT
+    Overview:   Type Declaration
+-------------------------------------------------------------------------------------------------*/
+
 #ifndef TYPE_H
 #define TYPE_H
 
@@ -20,11 +28,13 @@ typedef uint64_t  uint64;
 typedef intptr_t  intptr;
 typedef uintptr_t uintptr;
 
+typedef void ( *CALLBACK )( void );
+
 /*-------------------------------------------------------------------------------------------------
     register
 -------------------------------------------------------------------------------------------------*/
-#define REG8( address )  ( * ( volatile uint8  * )( uintptr )( address ) )
-#define REG16( address ) ( * ( volatile uint16 * )( uintptr )( address ) )
-#define REG32( address ) ( * ( volatile uint32 * )( uintptr )( address ) )
+#define REG8( address )( *( volatile uint8  * )( uintptr )( address ) )
+#define REG16( address )( *( volatile uint16 * )( uintptr )( address ) )
+#define REG32( address )( *( volatile uint32 * )( uintptr )( address ) )
 
 #endif

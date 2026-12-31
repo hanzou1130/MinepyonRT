@@ -6,36 +6,47 @@
 #include "Debug.h"
 #include "Kernel.h"
 #include "LCD2004.h"
-#include "Mutex.h"
+#include "MCAL.h"
+#include "Profiler.h"
 #include "RIIC.h"
 #include "RLIN3.h"
 
 #define main firmware_main
 #include "../src/APP/main.c"
 #undef main
+#include "../src/APP/ThreadA.c"
+#include "../src/APP/ThreadADC/ThreadADC.c"
+#include "../src/APP/ThreadINT/ThreadINT.c"
+#include "../src/Kernel/Debug/DebugDisplay.c"
+#include "../src/Kernel/Debug/DebugSetup.c"
+#include "../src/Kernel/Interrupt.c"
 
 static jmp_buf startupJump;
-static Kernel_Thread created[ 5 ];
-static uint8 priorities[ 5 ];
+static Thread created[ 6 ];
+static uint8 priorities[ 6 ];
 static uint8 createdCount;
-static uint8 lcdLocked;
 static uint8 initialized;
 static uint8 labelCount;
 static uint8 eventInitialized;
 static uint8 intpStage;
 static uint8 interruptSignals;
-static uint8 released;
-static uint8 deepstopWakeup;
-static uint8 wakeupDisplays;
-static ICU_Callback buttonCallback;
+static uint8 startEntered;
+static ICU_CCALLBACK buttonCallback;
 static void * buttonContext;
+static Profiler kernelProfiler;
+static LCD2004 debugLcd;
+static Debug usbDebug;
+static RLIN3 usb;
+static RIIC lcdBus;
 
-uint32 Kernel_ArchLock( void )
+#include "thread_adc_stubs.h"
+
+uint32 Kernel_ArchDisable( void )
 {
     return 0U;
 }
 
-void Kernel_ArchUnlock( uint32 psw )
+void Kernel_ArchRestore( uint32 psw )
 {
     ( void )psw;
 }
@@ -50,10 +61,10 @@ void STBC_DisarmDeepstop( void )
 
 uint8 STBC_WasDeepstopWakeup( void )
 {
-    return deepstopWakeup;
+    return 0U;
 }
 
-ICU_Result ICU_GetRF( uint16 channel, uint8 *pending )
+uint32 ICU_GetRF( uint16 channel, uint8 *pending )
 {
     assert( channel == BUTTON_ICU_CHANNEL );
     *pending = 0U;
@@ -78,7 +89,27 @@ void RLIN3_Constructor( RLIN3 * device, uint8 unit )
 
 void Debug_Constructor( Debug * object, VDI * device )
 {
-    assert( object == & UsbDebug && device == & usb.vdi );
+    assert( object == &usbDebug && device == & usb.vdi );
+}
+
+Debug *Debug_GetInstance( void )
+{
+    return &usbDebug;
+}
+
+LCD2004 *Debug_GetDisplay( void )
+{
+    return &debugLcd;
+}
+
+RLIN3 *Debug_GetSerial( void )
+{
+    return &usb;
+}
+
+RIIC *Debug_GetLcdBus( void )
+{
+    return &lcdBus;
 }
 
 uint32 Debug_Transmit( Debug * object, const char * text )
@@ -98,51 +129,75 @@ uint32 Debug_Receive( Debug * object, char * text, uint32 size )
 
 void LCD_Constructor( LCD2004 * device, RIIC * riic, uint8 address )
 {
-    assert( device == & lcd && riic == & lcdBus && address == LCD_ADDRESS );
+    assert( device == &debugLcd && riic == & lcdBus && address == LCD_ADDRESS );
 }
 
 uint32 LCD_Initialize( LCD2004 * device )
 {
-    assert( device == & lcd && lcdLocked != 0U );
+    assert( device == &debugLcd );
     initialized = 1U;
     return RIIC_RESULT_OK;
 }
 
 uint32 LCD_Transmit( LCD2004 * device, uint8 row, const char * text )
 {
-    static const char * labels[ ] = { "MinepyonRT", "THREAD A: ", "THREAD B: " };
-    assert( device == & lcd && lcdLocked != 0U && initialized != 0U && row == labelCount );
-    assert( labelCount < 3U && strcmp( text, labels[ labelCount ] ) == 0 );
+    static const char * labels[ ] = { "MinepyonRT", "THREAD A: " };
+    assert( device == &debugLcd && initialized != 0U && row == labelCount );
+    assert( labelCount < 2U && strcmp( text, labels[ labelCount ] ) == 0 );
     labelCount ++;
     return RIIC_RESULT_OK;
 }
 
 uint32 LCD_WriteStringAt( LCD2004 * device, uint8 row, uint8 column, const char * text )
 {
-    assert( device == & lcd && lcdLocked != 0U && deepstopWakeup != 0U && labelCount == 3U );
-    assert( row == 3U && column == 0U && strcmp( text, "WAKEUP  " ) == 0 );
-    wakeupDisplays++;
-    return RIIC_RESULT_OK;
-}
-
-uint32 MutexLock( Mutex * mutex )
-{
-    assert( mutex == & lcdStartupMutex && lcdLocked == 0U );
-    lcdLocked = 1U;
-    return KERNEL_OK;
-}
-
-uint32 MutexUnlock( Mutex * mutex )
-{
-    assert( mutex == & lcdStartupMutex && lcdLocked != 0U );
-    lcdLocked = 0U;
-    return KERNEL_OK;
+    assert( device == &debugLcd && initialized != 0U );
+    if ( row == 1U )
+    {
+        assert( startEntered != 0U && column == 10U && labelCount == row + 1U );
+        assert( strcmp( text, "00000001 " ) == 0 );
+        return RIIC_RESULT_OK;
+    }
+    if ( row == 2U )
+    {
+        assert( startEntered != 0U && column == 0U && labelCount == 2U );
+        assert( strcmp( text, "THREAD ADC: 0x000" ) == 0 );
+        return RIIC_RESULT_OK;
+    }
+    assert( 0 );
+    return RIIC_RESULT_INVALID;
 }
 
 void Kernel_Constructor( Kernel_Event * event )
 {
     assert( initialized == 0U );
     Kernel_EventInit( event );
+    Debug_ConfigureApplication( );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Kernel_Configure
+-------------------------------------------------------------------------------------------------*/
+void Kernel_Configure( RLIN3 *serial, Debug *debug, RIIC *bus, LCD2004 *display,
+                       void ( *transmit )( const char *text ),
+                       void ( *receive )( const char *text ), Thread deepstop )
+{
+    assert( serial == &usb && debug == &usbDebug && bus == &lcdBus && display == &debugLcd );
+    assert( debugDisplay == display );
+    assert( transmit == Debug_TransmitApplication && receive == Debug_DisplayReceived &&
+            deepstop == ThreadINT_EnterDeepstop );
+    RLIN3_Constructor( serial, UNIT0 );
+    Debug_Constructor( debug, &serial->vdi );
+    Kernel_DebugConfigure( debug, receive );
+    RIIC_Constructor( bus, UNIT1 );
+    LCD_Constructor( display, bus, LCD_ADDRESS );
+    LCD_Initialize( display );
+    ThreadA_Configure( transmit, display );
+    ThreadADC_Configure( display );
+    ThreadENC_Configure( display );
+    ThreadINT_Configure( display, deepstop );
+    Profiler_Configure( &kernelProfiler, transmit );
+    assert( Kernel_CreateThread( Kernel_Debug, 1U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( Profiler_Run, 1U ) == KERNEL_OK );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -150,8 +205,23 @@ void Kernel_Constructor( Kernel_Event * event )
 -------------------------------------------------------------------------------------------------*/
 void Kernel_EventInit( Kernel_Event * event )
 {
+    if ( event == &threadAdcEvent )
+    {
+        event->signaled = 0U;
+        return;
+    }
     assert( event == & buttonEvent );
     eventInitialized = 1U;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Kernel_EventReset
+-------------------------------------------------------------------------------------------------*/
+uint32 Kernel_EventReset( Kernel_Event *event )
+{
+    assert( event == &threadAdcEvent );
+    event->signaled = 0U;
+    return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -159,6 +229,11 @@ void Kernel_EventInit( Kernel_Event * event )
 -------------------------------------------------------------------------------------------------*/
 uint32 Kernel_EventSignalFromISR( Kernel_Event * event )
 {
+    if ( event == &threadAdcEvent )
+    {
+        event->signaled = 1U;
+        return KERNEL_OK;
+    }
     assert( event == & buttonEvent && eventInitialized != 0U );
     interruptSignals ++;
     event->signaled = 1U;
@@ -170,6 +245,12 @@ uint32 Kernel_EventSignalFromISR( Kernel_Event * event )
 -------------------------------------------------------------------------------------------------*/
 uint32 Kernel_EventWait( Kernel_Event * event, uint32 timeout )
 {
+    if ( event == &threadAdcEvent )
+    {
+        assert( timeout == THREAD_ADC_TIMEOUT_TICKS && event->signaled != 0U );
+        event->signaled = 0U;
+        return KERNEL_OK;
+    }
     assert( event == & buttonEvent && timeout == KERNEL_EVENT_WAIT_FOREVER );
     assert( intpStage == 5U && initialized != 0U && event->signaled != 0U );
     longjmp( startupJump, 2 );
@@ -196,7 +277,7 @@ void INTP_Constructor( INTP * device, uint8 port, uint8 pin, uint8 channel, uint
 /*-------------------------------------------------------------------------------------------------
     INTP_Initialize
 -------------------------------------------------------------------------------------------------*/
-INTP_Result INTP_Initialize( INTP * device )
+uint32 INTP_Initialize( INTP * device )
 {
     assert( device == & button && intpStage == 1U );
     intpStage = 2U;
@@ -206,7 +287,7 @@ INTP_Result INTP_Initialize( INTP * device )
 /*-------------------------------------------------------------------------------------------------
     INTP_SetSense
 -------------------------------------------------------------------------------------------------*/
-INTP_Result INTP_SetSense( INTP * device, ICU_ExternalSense sense )
+uint32 INTP_SetSense( INTP * device, ICU_ExternalSense sense )
 {
     assert( device == & button && sense == ICU_EXT_SENSE_BOTH_EDGE && intpStage == 2U );
     intpStage = 3U;
@@ -216,7 +297,7 @@ INTP_Result INTP_SetSense( INTP * device, ICU_ExternalSense sense )
 /*-------------------------------------------------------------------------------------------------
     INTP_SetCallback
 -------------------------------------------------------------------------------------------------*/
-INTP_Result INTP_SetCallback( INTP * device, ICU_Callback callback, void * context )
+uint32 INTP_SetCallback( INTP * device, ICU_CCALLBACK callback, void * context )
 {
     assert( device == & button && callback == ButtonInterrupt && intpStage == 3U );
     assert( context == & buttonEvent );
@@ -229,7 +310,7 @@ INTP_Result INTP_SetCallback( INTP * device, ICU_Callback callback, void * conte
 /*-------------------------------------------------------------------------------------------------
     INTP_Enable
 -------------------------------------------------------------------------------------------------*/
-INTP_Result INTP_Enable( INTP * device )
+uint32 INTP_Enable( INTP * device )
 {
     assert( device == & button && intpStage == 4U && buttonCallback != NULL );
     intpStage = 5U;
@@ -237,7 +318,7 @@ INTP_Result INTP_Enable( INTP * device )
     return INTP_RESULT_OK;
 }
 
-INTP_Result INTP_Disable( INTP * device )
+uint32 INTP_Disable( INTP * device )
 {
     assert( device == &button );
     return INTP_RESULT_OK;
@@ -246,61 +327,57 @@ INTP_Result INTP_Disable( INTP * device )
 /*-------------------------------------------------------------------------------------------------
     PORT_Read
 -------------------------------------------------------------------------------------------------*/
-PORT_Result PORT_Read( PORT * port, PORT_Level * level )
+uint32 PORT_Read( PORT * port, PORT_Level * level )
 {
     assert( port == INTP_AsPort( & button ) && ( intpStage == 4U || intpStage == 5U ) );
     * level = PORT_LEVEL_HIGH;
     return PORT_RESULT_OK;
 }
 
-uint32 Kernel_Create( Kernel_Thread entry, uint8 priority )
+uint32 Kernel_CreateThread( Thread entry, uint8 priority )
 {
-    assert( createdCount == 0U && entry == InitializeLcd && priority == 0U );
+    assert( createdCount < 6U );
+    assert( priority == 1U );
     created[ createdCount ] = entry;
     priorities[ createdCount ] = priority;
     createdCount ++;
     return KERNEL_OK;
 }
 
-uint32 Kernel_CreateDeferred( Kernel_Thread entry, uint8 priority )
+uint32 Kernel_Start( void )
 {
-    assert( createdCount > 0U && createdCount < 5U && priority == 1U );
-    created[ createdCount ] = entry;
-    priorities[ createdCount ] = priority;
-    createdCount ++;
-    return KERNEL_OK;
-}
-
-uint32 Kernel_ReleaseDeferred( void )
-{
-    assert( initialized != 0U && labelCount == 3U && lcdLocked == 0U && released == 0U );
-    released = 1U;
-    return KERNEL_OK;
-}
-
-uint32 KernelStart( void )
-{
-    assert( initialized == 0U && labelCount == 0U && intpStage == 0U && released == 0U );
+    assert( initialized != 0U && labelCount == 0U && intpStage == 0U && startEntered == 0U );
+    LCD_Transmit( &debugLcd, 0U, "MinepyonRT" );
+    startEntered = 1U;
     longjmp( startupJump, 1 );
 }
 
 uint32 Kernel_Wait( uint32 ticks )
 {
-    ( void )ticks;
+    assert( ticks == 200U );
+    longjmp( startupJump, 3 );
     return KERNEL_OK;
 }
 
-void Kernel_Deepstop( struct RLIN3 * device, struct RIIC * riic )
+/*-------------------------------------------------------------------------------------------------
+    LCD_Suspend
+-------------------------------------------------------------------------------------------------*/
+uint32 LCD_Suspend( LCD2004 *device, void ( *operation )( void ) )
 {
-    assert( device == & usb && riic == & lcdBus );
+    assert( device == &debugLcd );
+    operation( );
+    return RIIC_RESULT_OK;
 }
 
-void Kernel_Wakeup( struct RLIN3 * device, struct RIIC * riic )
+void Kernel_Deepstop( void )
 {
-    assert( device == & usb && riic == & lcdBus );
 }
 
-uint32 Kernel_ResumeLedTimer( void )
+void Kernel_Wakeup( void )
+{
+}
+
+uint32 Profiler_Resume( Profiler *this )
 {
     return KERNEL_OK;
 }
@@ -311,13 +388,61 @@ uint32 RLIN3_Resume( RLIN3 * device )
     return VDI_OK;
 }
 
-uint32 RIIC_Resume( RIIC * device )
+uint32 RIIC_Wakeup( RIIC * device )
 {
     assert( device == & lcdBus );
     return RIIC_RESULT_OK;
 }
 
-void KernelFail( void )
+void Kernel_Fail( void )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Kernel_DebugConfigure
+-------------------------------------------------------------------------------------------------*/
+void Kernel_DebugConfigure( Debug * debug, Debug_ReceiveHandler handler )
+{
+    assert( debug == &usbDebug && handler == Debug_DisplayReceived );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Kernel_Debug
+-------------------------------------------------------------------------------------------------*/
+void Kernel_Debug( void )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadENC_Configure
+-------------------------------------------------------------------------------------------------*/
+void ThreadENC_Configure( LCD2004 *display )
+{
+    assert( display == &debugLcd );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Profiler_Configure
+-------------------------------------------------------------------------------------------------*/
+void Profiler_Configure( Profiler *this, void ( *transmit )( const char *text ) )
+{
+    assert( transmit == Debug_TransmitApplication );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Profiler_Run
+-------------------------------------------------------------------------------------------------*/
+void Profiler_Run( void )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadENC
+-------------------------------------------------------------------------------------------------*/
+void ThreadENC( void )
 {
     assert( 0 );
 }
@@ -329,20 +454,26 @@ int main( void )
     {
         firmware_main( );
     }
-    assert( createdCount == 5U );
-    assert( created[ 0 ] == InitializeLcd && priorities[ 0 ] == 0U );
-    assert( created[ 1 ] == ThreadA && priorities[ 1 ] == 1U );
-    assert( created[ 2 ] == ThreadB && priorities[ 2 ] == 1U );
-    assert( created[ 3 ] == ThreadC && priorities[ 3 ] == 1U );
+    assert( createdCount == 6U );
+    assert( created[ 0 ] == Kernel_Debug && priorities[ 0 ] == 1U );
+    assert( created[ 1 ] == Profiler_Run && priorities[ 1 ] == 1U );
+    assert( created[ 2 ] == ThreadA && priorities[ 2 ] == 1U );
+    assert( created[ 3 ] == ThreadADC && priorities[ 3 ] == 1U );
     assert( created[ 4 ] == ThreadINT && priorities[ 4 ] == 1U );
-    created[ 0 ]( );
-    assert( initialized != 0U && labelCount == 3U && lcdLocked == 0U && released != 0U );
-    assert( wakeupDisplays == 0U );
-    labelCount = 0U;
-    released = 0U;
-    deepstopWakeup = 1U;
-    created[ 0 ]( );
-    assert( wakeupDisplays == 1U && released != 0U );
+    assert( created[ 5 ] == ThreadENC && priorities[ 5 ] == 1U );
+    assert( initialized != 0U && labelCount == 1U && startEntered != 0U );
+    if ( setjmp( startupJump ) == 0 )
+    {
+        created[ 2 ]( );
+        assert( 0 );
+    }
+    assert( labelCount == 2U );
+    if ( setjmp( startupJump ) == 0 )
+    {
+        created[ 3 ]( );
+        assert( 0 );
+    }
+    assert( labelCount == 2U );
     if ( setjmp( startupJump ) == 0 )
     {
         created[ 4 ]( );

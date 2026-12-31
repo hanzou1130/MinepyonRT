@@ -1,0 +1,8 @@
+STBCはKERNELでConstructする
+CGC はKERNELでConstructする
+OSTMはKERNELでConstructする
+ICU はKERNELでConstructする
+
+RIN3のBPSは3Mbpsとする
+
+RIICのCLOCKは555.556KHzとする

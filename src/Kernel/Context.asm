@@ -9,9 +9,9 @@
     .align 2
     .public _Kernel_ArchInitFrame
     .public _Kernel_ArchStart
-    .public _Kernel_ArchLock
-    .public _Kernel_ArchUnlock
-    .public _Kernel_Yield
+    .public _Kernel_ArchDisable
+    .public _Kernel_ArchRestore
+    .public _Kernel_ArchYield
     .public _Kernel_TickEntry
 
 ; Frame: r1, r2, r4-r31, EIPC, EIPSW, CTPC, CTPSW, CTBP.
@@ -30,18 +30,18 @@ _Kernel_ArchInitFrame:
     jmp [lp]
 
 ;-------------------------------------------------------------------------------------------------
-;    _Kernel_ArchLock
+;    _Kernel_ArchDisable
 ;-------------------------------------------------------------------------------------------------
-_Kernel_ArchLock:
+_Kernel_ArchDisable:
     stsr 5, r10, 0                         ;    PSW
     di
     syncp
     jmp [lp]
 
 ;-------------------------------------------------------------------------------------------------
-;    _Kernel_ArchUnlock
+;    _Kernel_ArchRestore
 ;-------------------------------------------------------------------------------------------------
-_Kernel_ArchUnlock:
+_Kernel_ArchRestore:
     ldsr r6, 5, 0
     syncp
     jmp [lp]
@@ -54,12 +54,12 @@ _Kernel_ArchStart:
     br .L.restore
 
 ;-------------------------------------------------------------------------------------------------
-;    _Kernel_Yield
+;    _Kernel_ArchYield
 ;-------------------------------------------------------------------------------------------------
-_Kernel_Yield:
+_Kernel_ArchYield:
     addi -144, sp, sp
     st.w r10, 32[sp]
-    ; Kernel_Wait holds interrupts disabled; r6 contains its original PSW.
+    ; The DI scope is consumed; r6 contains its original PSW.
     st.w lp, 120[sp]
     st.w r6, 124[sp]
     mov 1, r10
@@ -121,7 +121,7 @@ _Kernel_TickEntry:
     ld.w 140[sp], r10
     cmp 0, r10
     be .L.tick
-    jarl32 _KernelSchedule, lp
+    jarl32 _Kernel_Schedule, lp
     br .L.switch
 .L.tick:
     jarl32 _KernelTick, lp

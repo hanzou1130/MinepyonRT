@@ -4,10 +4,24 @@
 #define KERNEL_TIME_SLICE_MS 3U
 #include "Kernel.h"
 #include "Kernel_Internal.h"
-#include "LED17.h"
+#include "Debug.h"
+#include "ThreadA.h"
+#include "ThreadADC.h"
+#include "LCD2004.h"
+#include "MCAL.h"
+#include "Mutex.h"
+#include "LED.h"
 #include "OSTM.h"
+#include "RIIC.h"
+#include "RLIN3.h"
 #include "TAUJ.h"
+#include "ThreadINT.h"
+#include "VDI.h"
 #include "../src/Kernel/Kernel.c"
+#include "../src/Kernel/Interrupt.c"
+#include "../src/Kernel/Profiler/Profiler.c"
+#include "../src/Kernel/Mutex/MtxQueue.c"
+#include "../src/Kernel/Mutex/Mutex.c"
 
 static Kernel_Event constructorEvent;
 
@@ -17,6 +31,29 @@ static Kernel_Event constructorEvent;
 static uint32 taujStarts;
 static uint32 taujStops;
 
+void Debug_ConfigureApplication( void )
+{
+}
+
+LCD2004 *Debug_GetDisplay( void )
+{
+    return NULL;
+}
+
+uint32 LCD_Initialize( LCD2004 *device )
+{
+    ( void )device;
+    return RIIC_RESULT_OK;
+}
+
+uint32 LCD_Transmit( LCD2004 *device, uint8 row, const char *text )
+{
+    ( void )device;
+    ( void )row;
+    ( void )text;
+    return RIIC_RESULT_OK;
+}
+
 /*-------------------------------------------------------------------------------------------------
     MCAL_Constructor
 -------------------------------------------------------------------------------------------------*/
@@ -25,49 +62,134 @@ void MCAL_Constructor( void )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    LED17_Initialize
+    MCAL_Deepstop
 -------------------------------------------------------------------------------------------------*/
-LED17_Result LED17_Initialize( void )
+void MCAL_Deepstop( void )
 {
-    return LED17_RESULT_OK;
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    MCAL_Wakeup
+-------------------------------------------------------------------------------------------------*/
+void MCAL_Wakeup( void )
+{
+}
+
+/*-------------------------------------------------------------------------------------------------
+    RLIN3_Constructor
+-------------------------------------------------------------------------------------------------*/
+void RLIN3_Constructor( RLIN3 *device, uint8 unit )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Debug_Constructor
+-------------------------------------------------------------------------------------------------*/
+void Debug_Constructor( Debug *device, VDI *vdi )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Kernel_DebugConfigure
+-------------------------------------------------------------------------------------------------*/
+void Kernel_DebugConfigure( Debug *device, Debug_ReceiveHandler receive )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    RIIC_Constructor
+-------------------------------------------------------------------------------------------------*/
+void RIIC_Constructor( RIIC *device, uint8 unit )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    LCD_Constructor
+-------------------------------------------------------------------------------------------------*/
+void LCD_Constructor( LCD2004 *device, RIIC *bus, uint8 address )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadA_Configure
+-------------------------------------------------------------------------------------------------*/
+void ThreadA_Configure( void ( *transmit )( const char *text ), LCD2004 *device )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadADC_Configure
+-------------------------------------------------------------------------------------------------*/
+void ThreadADC_Configure( LCD2004 *device )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadENC_Configure
+-------------------------------------------------------------------------------------------------*/
+void ThreadENC_Configure( LCD2004 *device )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadINT_Configure
+-------------------------------------------------------------------------------------------------*/
+void ThreadINT_Configure( LCD2004 *device, void ( *deepstop )( void ) )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    LED_Constructor
+-------------------------------------------------------------------------------------------------*/
+void LED_Constructor( LED *this, uint8 channel, uint8 pin )
+{
+    assert( this == &kernelProfiler.led && channel == 8U && pin == 5U );
 }
 
 /*-------------------------------------------------------------------------------------------------
     TAUJ_Constructor
 -------------------------------------------------------------------------------------------------*/
-void TAUJ_Constructor( TAUJ * this )
+void TAUJ_Constructor( TAUJ *this, uint8 unit, uint8 channel )
 {
-    this->initialized = 0U;
+    assert( unit == 0U && channel == 3U );
+    this->baseAddress = 0UL;
 }
 
 /*-------------------------------------------------------------------------------------------------
     TAUJ_Initialize
 -------------------------------------------------------------------------------------------------*/
-TAUJ_Result TAUJ_Initialize( TAUJ * this, uint64 periodMs )
+void TAUJ_Initialize( TAUJ * this, uint64 periodMs )
 {
     ( void )this;
     ( void )periodMs;
-    return TAUJ_RESULT_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     TAUJ_Start
 -------------------------------------------------------------------------------------------------*/
-TAUJ_Result TAUJ_Start( TAUJ * this )
+void TAUJ_Start( TAUJ * this )
 {
     ( void )this;
     taujStarts ++;
-    return TAUJ_RESULT_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     TAUJ_Stop
 -------------------------------------------------------------------------------------------------*/
-TAUJ_Result TAUJ_Stop( TAUJ * this )
+void TAUJ_Stop( TAUJ * this )
 {
     ( void )this;
     taujStops ++;
-    return TAUJ_RESULT_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -85,16 +207,16 @@ void Kernel_ArchStart( uint32 * frame )
     ( void )frame;
 }
 /*-------------------------------------------------------------------------------------------------
-    Kernel_ArchLock
+    Kernel_ArchDisable
 -------------------------------------------------------------------------------------------------*/
-uint32 Kernel_ArchLock( void )
+uint32 Kernel_ArchDisable( void )
 {
     return 0U;
 }
 /*-------------------------------------------------------------------------------------------------
-    Kernel_ArchUnlock
+    Kernel_ArchRestore
 -------------------------------------------------------------------------------------------------*/
-void Kernel_ArchUnlock( uint32 psw )
+void Kernel_ArchRestore( uint32 psw )
 {
     ( void )psw;
 }
@@ -108,7 +230,7 @@ void Kernel_ArchYield( uint32 psw )
 /*-------------------------------------------------------------------------------------------------
     OSTM0_Start
 -------------------------------------------------------------------------------------------------*/
-OSTM_Result OSTM0_Start( uint32 compare )
+uint32 OSTM0_Start( uint32 compare )
 {
     ( void )compare;
     return OSTM_RESULT_OK;
@@ -135,9 +257,9 @@ int main( void )
     uint32 i;
 
     Kernel_Constructor( & constructorEvent );
-    assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
-    assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
-    assert( Kernel_Create( TestThread, 0U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 0U ) == KERNEL_OK );
     assert( KernelStart( ) == KERNEL_INVALID );
     assert( ExeThread == &threads[ 2 ] );
 
@@ -176,9 +298,9 @@ int main( void )
     assert( threads[ 0 ].state == THREAD_READY && threads[ 0 ].sliceRemaining == 3U );
 
     Kernel_Constructor( & constructorEvent );
-    assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
-    assert( Kernel_Create( TestThread, 1U ) == KERNEL_OK );
-    assert( Kernel_Create( TestThread, 0U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 0U ) == KERNEL_OK );
     assert( KernelStart( ) == KERNEL_INVALID );
     for ( i = 0U; i < 9U; i ++ )
     {
@@ -195,7 +317,7 @@ int main( void )
     Kernel_Constructor( & constructorEvent );
     taujStarts = 0U;
     taujStops = 0U;
-    assert( Kernel_Create( TestThread, 0U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 0U ) == KERNEL_OK );
     assert( KernelStart( ) == KERNEL_INVALID );
     for ( i = 0U; i < 300U; i ++ )
     {

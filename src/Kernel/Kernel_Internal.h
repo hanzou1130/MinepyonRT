@@ -17,29 +17,30 @@ typedef enum
     THREAD_SLEEPING ,
     THREAD_WAITING_MUTEX,
     THREAD_WAITING_EVENT,
-    THREAD_WAITING_STARTUP,
     THREAD_FINISHED
 } ThreadState;
 
 /*-------------------------------------------------------------------------------------------------
     TCB
 -------------------------------------------------------------------------------------------------*/
-typedef struct TCB
+typedef struct _TCB  TCB;
+
+struct _TCB
 {
-    uint32 * frame;
+    uint32  *frame;
     uint32   wakeTick;
     uint32   sliceRemaining;
     uint8    basePriority;
     uint8    priority;
     volatile ThreadState state;
-    struct TCB * next;
-    struct TCB * waitNext;
-    Mutex * waitingMutex;
-    Kernel_Event * volatile waitingEvent;
+    TCB     *next;
+    TCB     *waitNext;
+    Mutex   *waitingMutex;
+    Kernel_Event *volatile waitingEvent;
     volatile uint32 waitResult;
-    volatile uint8 waitTimeoutEnabled;
-    Mutex * ownedMutexes;
-} TCB;
+    volatile uint8  waitTimeoutEnabled;
+    uint32  ownedMutexCount;
+} ;
 
 /*-------------------------------------------------------------------------------------------------
     API
@@ -52,6 +53,12 @@ void    Kernel_PushThread           ( TCB *thread );
 void    Kernel_RemoveReadyThread    ( TCB *thread );
 TCB    *Kernel_Dispatcher            ( void );
 uint32 *Kernel_InterruptExit        ( uint32 *frame );
+void    Kernel_InterruptReset       ( void );
+uint8   Kernel_WereInterruptsDisabled( uint32 savedPsw );
+uint32  Kernel_InterruptPrepareSwitch( void );
+uint32  Kernel_ArchDisable          ( void );
+void    Kernel_ArchRestore          ( uint32 psw );
+void    Kernel_ArchYield            ( uint32 psw );
 void    TrapHandler                 ( void );
 void    TrapHandler_EI              ( void );
 

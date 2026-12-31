@@ -21,7 +21,7 @@ static uint32 VDI_CheckResult( uint32 result )
 {
     if ( result != VDI_OK )
     {
-        KernelFail( );
+        Kernel_Fail( );
     }
     return result;
 }
@@ -43,7 +43,8 @@ inline  uint32 VDI_Transmit( VDI * this, const char * text )
 -------------------------------------------------------------------------------------------------*/
 inline  uint32 VDI_Receive( VDI * this, char * text, uint32 size )
 {
-    if ( this->Receive == NULL || size == 0U )
+    if ( ( this->Receive == NULL )
+         || ( size == 0U ) )
     {
         return VDI_CheckResult( VDI_INVALID );
     }

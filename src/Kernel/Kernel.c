@@ -16,21 +16,25 @@
 #include    "STBC.h"
 #include    "Kernel.h"
 #include    "Kernel_Internal.h"
-#include    "LED17.h"
+#include    "Debug.h"
+#include    "LCD2004.h"
+#include    "ThreadA.h"
+#include    "ThreadADC.h"
+#include    "ThreadINT.h"
+#include    "ThreadENC.h"
+#include    "Profiler.h"
 #include    "OSTM.h"
 #include    "RIIC.h"
 #include    "RLIN3.h"
-#include    "TAUJ.h"
 #include    "VDI.h"
 
 /*-------------------------------------------------------------------------------------------------
     define
 -------------------------------------------------------------------------------------------------*/
-#define STACK_WORDS     512U
+#define STACK_SIZE      256
 #define FRAME_WORDS     36U
 #define IDLE_PRIORITY   255U
 #define MAX_SLEEP_TICKS 0x7FFFFFFFUL
-#define LED_SLICE_COUNT 100ULL
 #define TIMER_COMPARE   59999UL
 
 
@@ -39,8 +43,8 @@
 -------------------------------------------------------------------------------------------------*/
 typedef struct
 {
-    TCB * head;
-    TCB * tail;
+    TCB *head;
+    TCB *tail;
 } ThreadQueue;
 
 /*-------------------------------------------------------------------------------------------------
@@ -50,13 +54,14 @@ static TCB              threads [ KERNEL_MAX_THREADS ];
 static TCB              idleThread;
 static TCB              bootThread;
 static ThreadQueue      RdyQueue[ KERNEL_PRIORITY_LEVELS ];
-static uint64           stacks  [ KERNEL_MAX_THREADS + 1U ][ STACK_WORDS / 2U ];
+static uint64           stacks  [ KERNEL_MAX_THREADS + 1U ][ STACK_SIZE ];
 static uint8            threadCount;
-static TCB * volatile   ExeThread;
+static TCB *volatile ExeThread;
 static volatile uint8   running;
 static volatile uint32  tickCount;
-static TAUJ             ledTimer;
-static uint8            ledTimerActive;
+static Profiler     kernelProfiler;
+static RLIN3 *kernelSerial;
+static RIIC *kernelLcdBus;
 
 /*-------------------------------------------------------------------------------------------------
     Kernel_API
@@ -66,7 +71,7 @@ static void     Kernel_RemoveExeThread( void );
 /*-------------------------------------------------------------------------------------------------
     Kernel_InternalExeThread
 -------------------------------------------------------------------------------------------------*/
-TCB * Kernel_InternalExeThread( void )
+TCB *Kernel_InternalExeThread( void )
 {
     return ExeThread;
 }
@@ -74,7 +79,7 @@ TCB * Kernel_InternalExeThread( void )
 /*-------------------------------------------------------------------------------------------------
     Kernel_InternalIdleThread
 -------------------------------------------------------------------------------------------------*/
-TCB * Kernel_InternalIdleThread( void )
+TCB *Kernel_InternalIdleThread( void )
 {
     return &idleThread;
 }
@@ -82,7 +87,7 @@ TCB * Kernel_InternalIdleThread( void )
 /*-------------------------------------------------------------------------------------------------
     Kernel_InternalBootThread
 -------------------------------------------------------------------------------------------------*/
-TCB * Kernel_InternalBootThread( void )
+TCB *Kernel_InternalBootThread( void )
 {
     return &bootThread;
 }
@@ -96,99 +101,42 @@ uint8 Kernel_InternalRunning( void )
 }
 
 /*-------------------------------------------------------------------------------------------------
+    Kernel_IsRunning
+-------------------------------------------------------------------------------------------------*/
+uint8 Kernel_IsRunning( void )
+{
+    return running;
+}
+
+/*-------------------------------------------------------------------------------------------------
     Kernel_IsThreadContext
 -------------------------------------------------------------------------------------------------*/
 uint8 Kernel_IsThreadContext( void )
 {
-    uint32 psw = Kernel_ArchLock( );
-    uint8 result = ( uint8 )( running != 0U && ExeThread != NULL &&
-                               ExeThread != & idleThread && ( psw & 0x20U ) == 0U );
+    uint32 psw = Kernel_DI( );
+    uint8 result = ( uint8 )( ( running != 0U )
+                              && ( ExeThread != NULL )
+                              && ( ExeThread != &idleThread )
+                              && ( Kernel_WereInterruptsDisabled( psw ) == 0U ) );
 
-    Kernel_ArchUnlock( psw );
+    Kernel_EI( );
     return result;
-}
-
-/*-------------------------------------------------------------------------------------------------
-    Kernel_StopLedTimer
--------------------------------------------------------------------------------------------------*/
-uint32 Kernel_StopLedTimer( void )
-{
-    uint32 psw;
-    TAUJ_Result result;
-
-    if ( Kernel_IsThreadContext( ) == 0U )
-    {
-        KernelFail( );
-        return KERNEL_INVALID;
-    }
-    psw = Kernel_ArchLock( );
-    if ( ledTimerActive == 0U )
-    {
-        Kernel_ArchUnlock( psw );
-        KernelFail( );
-        return KERNEL_INVALID;
-    }
-    ledTimerActive = 0U;
-    result = TAUJ_Stop( & ledTimer );
-    Kernel_ArchUnlock( psw );
-    if ( result != TAUJ_RESULT_OK )
-    {
-        KernelFail( );
-        return KERNEL_TIMER_ERROR;
-    }
-    return KERNEL_OK;
-}
-
-/*-------------------------------------------------------------------------------------------------
-    Kernel_ResumeLedTimer
--------------------------------------------------------------------------------------------------*/
-uint32 Kernel_ResumeLedTimer( void )
-{
-    uint32 psw;
-    TAUJ_Result result;
-
-    if ( Kernel_IsThreadContext( ) == 0U )
-    {
-        KernelFail( );
-        return KERNEL_INVALID;
-    }
-    psw = Kernel_ArchLock( );
-    if ( ledTimerActive != 0U )
-    {
-        Kernel_ArchUnlock( psw );
-        KernelFail( );
-        return KERNEL_INVALID;
-    }
-    result = TAUJ_Start( & ledTimer );
-    if ( result == TAUJ_RESULT_OK )
-    {
-        ledTimerActive = 1U;
-    }
-    Kernel_ArchUnlock( psw );
-    if ( result != TAUJ_RESULT_OK )
-    {
-        KernelFail( );
-        return KERNEL_TIMER_ERROR;
-    }
-    return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     Kernel_ThreadEntry
 -------------------------------------------------------------------------------------------------*/
-static void Kernel_ThreadEntry( Kernel_Thread entry )
+static void Kernel_ThreadEntry( Thread entry )
 {
-    uint32 psw;
-
     entry( );
-    psw = Kernel_ArchLock( );
-    if ( ExeThread->ownedMutexes != NULL )
+    Kernel_DI( );
+    if ( ExeThread->ownedMutexCount != 0U )
     {
-        KernelFail( );
+        Kernel_Fail( );
     }
     ExeThread->state = THREAD_FINISHED;
     Kernel_RemoveExeThread( );
-    Kernel_ArchUnlock( psw );
+    Kernel_EI( );
 
     while ( 1 )
     {
@@ -208,12 +156,12 @@ static void Kernel_Idle( void )
 /*-------------------------------------------------------------------------------------------------
     Kernel_SetupThread
 -------------------------------------------------------------------------------------------------*/
-static void Kernel_SetupThread( TCB * thread, uint8 index, Kernel_Thread entry, uint8 priority )
+static void Kernel_SetupThread( TCB *thread, uint8 index, Thread entry, uint8 priority )
 {
     uint32 *frame;
     uint32  i;
 
-    frame = ( uint32 * )( ( uintptr ) & stacks[ index ][ STACK_WORDS / 2U ] &
+    frame = ( uint32 * )( ( uintptr ) &stacks[ index ][ STACK_SIZE ] &
                          ~ ( uintptr )7U ) - FRAME_WORDS;
     for ( i = 0 ; i < FRAME_WORDS ; i++ )
     {
@@ -222,25 +170,25 @@ static void Kernel_SetupThread( TCB * thread, uint8 index, Kernel_Thread entry, 
     frame[  4 ] = ( uint32 )( uintptr )entry;
     frame[ 30 ] = ( uint32 )( uintptr )Kernel_ThreadEntry;
     Kernel_ArchInitFrame( frame );
-    thread->frame      = frame;
-    thread->sliceRemaining = KERNEL_TIME_SLICE_MS;
-    thread->basePriority = priority;
-    thread->priority   = priority;
-    thread->state      = THREAD_READY;
-    thread->waitNext = NULL;
-    thread->waitingMutex = NULL;
-    thread->waitingEvent = NULL;
-    thread->waitResult = KERNEL_OK;
+    thread->frame           = frame;
+    thread->sliceRemaining  = KERNEL_TIME_SLICE_MS;
+    thread->basePriority    = priority;
+    thread->priority        = priority;
+    thread->state           = THREAD_READY;
+    thread->waitNext        = NULL;
+    thread->waitingMutex    = NULL;
+    thread->waitingEvent    = NULL;
+    thread->waitResult      = KERNEL_OK;
     thread->waitTimeoutEnabled = 0U;
-    thread->ownedMutexes = NULL;
+    thread->ownedMutexCount = 0U;
 }
 
 /*-------------------------------------------------------------------------------------------------
     Kernel_PushThread
 -------------------------------------------------------------------------------------------------*/
-void Kernel_PushThread( TCB * thread )
+void    Kernel_PushThread( TCB *thread )
 {
-    ThreadQueue *queue = & RdyQueue[ thread->priority ];
+    ThreadQueue *queue = &RdyQueue[ thread->priority ];
 
     if ( queue->head == NULL )
     {
@@ -258,10 +206,10 @@ void Kernel_PushThread( TCB * thread )
 /*-------------------------------------------------------------------------------------------------
     Kernel_RemoveReadyThread
 -------------------------------------------------------------------------------------------------*/
-void Kernel_RemoveReadyThread( TCB * thread )
+void Kernel_RemoveReadyThread( TCB *thread )
 {
-    ThreadQueue * queue = & RdyQueue[ thread->priority ];
-    TCB * previous;
+    ThreadQueue *queue = &RdyQueue[ thread->priority ];
+    TCB *previous;
 
     if ( queue->head == queue->tail )
     {
@@ -300,7 +248,7 @@ static void Kernel_RemoveExeThread( void )
 /*-------------------------------------------------------------------------------------------------
     Kernel_Constructor
 -------------------------------------------------------------------------------------------------*/
-void Kernel_Constructor( Kernel_Event * event )
+void Kernel_Constructor( Kernel_Event *event )
 {
     uint8 priority;
 
@@ -309,7 +257,8 @@ void Kernel_Constructor( Kernel_Event * event )
     ExeThread       = NULL;
     tickCount       = 0U;
     running         = 0U;
-    ledTimerActive  = 0U;
+    Kernel_InterruptReset( );
+    Profiler_Constructor( &kernelProfiler );
     for ( priority = 0U ; priority < KERNEL_PRIORITY_LEVELS ; priority++ )
     {
         RdyQueue[ priority ].head = NULL;
@@ -319,16 +268,59 @@ void Kernel_Constructor( Kernel_Event * event )
 
     //  MCAL
     MCAL_Constructor( );
+    Debug_ConfigureApplication( );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Kernel_Constructor
+-------------------------------------------------------------------------------------------------*/
+void Kernel_Destructor  ( void )
+{
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Kernel_Configure
+-------------------------------------------------------------------------------------------------*/
+void Kernel_Configure( RLIN3 *serial, Debug *debug, RIIC *lcdBus, LCD2004 *lcd,
+                       void ( *transmit )( const char *text ),
+                       void ( *receive )( const char *text ), Thread deepstop )
+{
+    kernelSerial = serial;
+    kernelLcdBus = lcdBus;
+    RLIN3_Constructor( serial, UNIT0 );
+    Debug_Constructor( debug, &serial->vdi );
+    Kernel_DebugConfigure( debug, receive );
+    RIIC_Constructor( lcdBus, UNIT1 );
+    LCD_Constructor( lcd, lcdBus, LCD_ADDRESS );
+    MCAL_Wakeup( );
+    if ( LCD_Initialize( lcd ) != RIIC_RESULT_OK )
+    {
+        Kernel_Fail( );
+    }
+    ThreadA_Configure( transmit, lcd );
+    ThreadADC_Configure( lcd );
+    ThreadENC_Configure( lcd );
+    ThreadINT_Configure( lcd, deepstop );
+    Profiler_Configure( &kernelProfiler, transmit );
+    if ( Kernel_CreateThread( Kernel_Debug, 1U ) != KERNEL_OK )
+    {
+        Kernel_Fail( );
+    }
+    if ( Kernel_CreateThread( Profiler_Run, 1U ) != KERNEL_OK )
+    {
+        Kernel_Fail( );
+    }
 }
 
 /*-------------------------------------------------------------------------------------------------
     Kernel_CreateThread
 -------------------------------------------------------------------------------------------------*/
-static uint32 Kernel_CreateThread( Kernel_Thread entry, uint8 priority, uint8 deferred )
+uint32 Kernel_CreateThread( Thread entry, uint8 priority )
 {
-    TCB * thread;
+    TCB *thread;
 
-    if ( ( priority >= KERNEL_PRIORITY_LEVELS ) || ( running != 0U ) )
+    if ( ( priority >= KERNEL_PRIORITY_LEVELS )
+         || ( running != 0U ) )
     {
         return KERNEL_INVALID;
     }
@@ -338,45 +330,21 @@ static uint32 Kernel_CreateThread( Kernel_Thread entry, uint8 priority, uint8 de
     }
     thread = &threads[ threadCount ];
     Kernel_SetupThread  ( thread , threadCount , entry , priority );
-    if ( deferred != 0U )
-    {
-        thread->state = THREAD_WAITING_STARTUP;
-        thread->next = NULL;
-    }
-    else
-    {
-        Kernel_PushThread( thread );
-    }
+    Kernel_PushThread( thread );
     threadCount++;
 
     return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
-    Kernel_Create
--------------------------------------------------------------------------------------------------*/
-uint32 Kernel_Create( Kernel_Thread entry, uint8 priority )
-{
-    return Kernel_CreateThread( entry, priority, 0U );
-}
-
-/*-------------------------------------------------------------------------------------------------
-    Kernel_CreateDeferred
--------------------------------------------------------------------------------------------------*/
-uint32 Kernel_CreateDeferred( Kernel_Thread entry, uint8 priority )
-{
-    return Kernel_CreateThread( entry, priority, 1U );
-}
-
-/*-------------------------------------------------------------------------------------------------
     Kernel_Dispatcher
 -------------------------------------------------------------------------------------------------*/
-TCB * Kernel_Dispatcher( void )
+TCB *Kernel_Dispatcher( void )
 {
     uint8 priority;
-    TCB * next = & idleThread;
+    TCB *next = &idleThread;
 
-    for ( priority = 0U; priority < KERNEL_PRIORITY_LEVELS; priority ++ )
+    for ( priority = 0U ; priority < KERNEL_PRIORITY_LEVELS ; priority ++ )
     {
         if ( RdyQueue[ priority ].head != NULL )
         {
@@ -388,45 +356,11 @@ TCB * Kernel_Dispatcher( void )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    Kernel_ReleaseDeferred
--------------------------------------------------------------------------------------------------*/
-uint32 Kernel_ReleaseDeferred( void )
-{
-    uint32 psw;
-    uint8 i;
-
-    psw = Kernel_ArchLock( );
-    if ( running == 0U || ExeThread == NULL || ExeThread == & idleThread ||
-         ( psw & 0x20U ) != 0U )
-    {
-        Kernel_ArchUnlock( psw );
-        return KERNEL_INVALID;
-    }
-    for ( i = 0U; i < threadCount; i ++ )
-    {
-        if ( threads[ i ].state == THREAD_WAITING_STARTUP )
-        {
-            threads[ i ].state = THREAD_READY;
-            Kernel_PushThread( & threads[ i ] );
-        }
-    }
-    if ( Kernel_Dispatcher( ) != ExeThread )
-    {
-        Kernel_Yield( psw );
-    }
-    else
-    {
-        Kernel_ArchUnlock( psw );
-    }
-    return KERNEL_OK;
-}
-
-/*-------------------------------------------------------------------------------------------------
     Kernel_RotateThread
 -------------------------------------------------------------------------------------------------*/
-static void Kernel_RotateThread( TCB * thread )
+static void Kernel_RotateThread( TCB *thread )
 {
-    ThreadQueue * queue = & RdyQueue[ thread->priority ];
+    ThreadQueue *queue = &RdyQueue[ thread->priority ];
 
     if ( queue->head != queue->tail )
     {
@@ -436,47 +370,46 @@ static void Kernel_RotateThread( TCB * thread )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    KernelStart
+    Kernel_Start
 -------------------------------------------------------------------------------------------------*/
-uint32 KernelStart( void )
+uint32 Kernel_Start( void )
 {
-    uint32 psw;
+    uint32 result;
 
-    if ( ( threadCount == 0U ) || ( running != 0U ) ||
-         ( bootThread.ownedMutexes != NULL ) || ( Kernel_Dispatcher( ) == & idleThread ) )
+    if ( ( threadCount == 0U )
+         || ( running != 0U )
+         || ( bootThread.ownedMutexCount != 0U )
+         || ( Kernel_Dispatcher( ) == &idleThread ) )
     {
         return KERNEL_INVALID;
     }
-    psw = Kernel_ArchLock( );
+    if ( LCD_Transmit( Debug_GetDisplay( ), 0U, "MinepyonRT" ) != RIIC_RESULT_OK )
+    {
+        Kernel_Fail( );
+        return KERNEL_INVALID;
+    }
+    Kernel_DI( );
+    //  IdleThread
     Kernel_SetupThread( &idleThread, threadCount, Kernel_Idle, IDLE_PRIORITY );
-    TAUJ_Constructor( & ledTimer );
-    if ( TAUJ_Initialize( & ledTimer, ( uint64 )KERNEL_TIME_SLICE_MS * LED_SLICE_COUNT ) != TAUJ_RESULT_OK )
+    result = Profiler_Initialize( &kernelProfiler, threadCount );
+    if ( result != KERNEL_OK )
     {
-        Kernel_ArchUnlock( psw );
-        return KERNEL_TIMER_ERROR;
+        Kernel_EI( );
+        return result;
     }
-    if ( LED17_Initialize( ) != LED17_RESULT_OK )
-    {
-        Kernel_ArchUnlock( psw );
-        return KERNEL_LED_ERROR;
-    }
-    STBC_Wakeup( );
-    if ( TAUJ_Start( & ledTimer ) != TAUJ_RESULT_OK )
-    {
-        TAUJ_Stop( & ledTimer );
-        Kernel_ArchUnlock( psw );
-        return KERNEL_TIMER_ERROR;
-    }
-    ledTimerActive = 1U;
+
+    //  Kerenl Profiler Start
+    Profiler_Start( &kernelProfiler );
     if ( OSTM0_Start( TIMER_COMPARE ) != OSTM_RESULT_OK )
     {
-        TAUJ_Stop( & ledTimer );
-        ledTimerActive = 0U;
-        Kernel_ArchUnlock( psw );
+        Profiler_Destructor( &kernelProfiler );
+        Kernel_EI( );
         return KERNEL_TIMER_ERROR;
     }
+
     ExeThread = Kernel_Dispatcher( );
     running = 1U;
+    Kernel_InterruptPrepareSwitch( );
     Kernel_ArchStart( ExeThread->frame );
     return KERNEL_INVALID;
 }
@@ -487,17 +420,20 @@ uint32 KernelStart( void )
 uint32 Kernel_Wait( uint32 ticks )
 {
     uint32  psw;
-    TCB * thread;
+    TCB *thread;
 
-    if ( ( ticks == 0U ) || ( ticks > MAX_SLEEP_TICKS ) || ( running == 0U ) )
+    if ( ( ticks == 0U )
+         || ( ticks > MAX_SLEEP_TICKS )
+         || ( running == 0U ) )
     {
         return KERNEL_INVALID;
     }
 
-    psw = Kernel_ArchLock( );
-    if ( ( psw & 0x20U ) != 0U )
+    psw = Kernel_DI( );
+    //  割込み禁止区間でのWaitを禁止する処理
+    if ( Kernel_WereInterruptsDisabled( psw ) != 0U )
     {
-        Kernel_ArchUnlock( psw );
+        Kernel_EI( );
         return KERNEL_INVALID;
     }
 
@@ -505,131 +441,122 @@ uint32 Kernel_Wait( uint32 ticks )
     thread->wakeTick = tickCount + ticks;
     thread->state = THREAD_SLEEPING;
     Kernel_RemoveExeThread( );
-    Kernel_Yield( psw );
+    Kernel_Yield( );
     return KERNEL_OK;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Kernel_Yield
+-------------------------------------------------------------------------------------------------*/
+void Kernel_Yield( void )
+{
+    uint32 psw = Kernel_InterruptPrepareSwitch( );
+
+    Kernel_ArchYield( psw );
 }
 
 /*-------------------------------------------------------------------------------------------------
     Kernel_Deepstop
 -------------------------------------------------------------------------------------------------*/
-void Kernel_Deepstop( struct RLIN3 *serial, struct RIIC *riic )
+void Kernel_Deepstop( void )
 {
-    uint32 psw;
-
-    psw = Kernel_ArchLock( );
+    Kernel_DI( );
     if ( STBC_DeepstopPending( ) != 0U )
     {
         STBC_DisarmDeepstop( );
-        Kernel_ArchUnlock( psw );
+        Kernel_EI( );
         return;
     }
-    Kernel_ArchUnlock( psw );
-    if ( RIIC_Stop( riic ) != RIIC_RESULT_OK )
+    Kernel_EI( );
+    RIIC_Stop( kernelLcdBus );
+    RLIN3_Stop( kernelSerial );
+    if ( RLIN3_PrepareDeepstop( kernelSerial ) != VDI_OK )
     {
-        KernelFail( );
+        Kernel_Fail( );
     }
-    if ( RLIN3_Stop( serial ) != VDI_OK )
-    {
-        KernelFail( );
-    }
-    if ( RLIN3_PrepareDeepstop( serial ) != VDI_OK )
-    {
-        KernelFail( );
-    }
-    if ( Kernel_StopLedTimer( ) != KERNEL_OK )
-    {
-        KernelFail( );
-    }
-    psw = Kernel_ArchLock( );
+    Profiler_Stop( &kernelProfiler );
+    Kernel_DI( );
     if ( STBC_DeepstopPending( ) != 0U )
     {
         STBC_DisarmDeepstop( );
-        Kernel_ArchUnlock( psw );
-        Kernel_Wakeup( serial, riic );
+        Kernel_EI( );
+        Kernel_Wakeup( );
         return;
     }
-    if ( OSTM0_Stop( ) != OSTM_RESULT_OK || CGC_PrepareDeepstop( ) == 0U )
+    if ( ( OSTM0_Stop( ) != OSTM_RESULT_OK )
+         || ( CGC_PrepareDeepstop( ) == 0U ) )
     {
-        KernelFail( );
+        Kernel_Fail( );
     }
     if ( STBC_DeepstopPending( ) != 0U )
     {
-        if ( CGC_CancelDeepstop( ) == 0U || OSTM0_Start( TIMER_COMPARE ) != OSTM_RESULT_OK )
+        if ( ( CGC_CancelDeepstop( ) == 0U )
+             || ( OSTM0_Start( TIMER_COMPARE ) != OSTM_RESULT_OK ) )
         {
-            KernelFail( );
+            Kernel_Fail( );
         }
         STBC_DisarmDeepstop( );
-        Kernel_ArchUnlock( psw );
-        Kernel_Wakeup( serial, riic );
+        Kernel_EI( );
+        Kernel_Wakeup( );
         return;
     }
-    STBC_Deepstop( );
-    KernelFail( );
+    MCAL_Deepstop( );
+    Kernel_Fail( );
 }
 
 /*-------------------------------------------------------------------------------------------------
     Kernel_Wakeup
 -------------------------------------------------------------------------------------------------*/
-void    Kernel_Wakeup   ( struct RLIN3 *serial, struct RIIC *riic )
+void    Kernel_Wakeup   ( void )
 {
-    if ( Kernel_ResumeLedTimer( ) != KERNEL_OK )
-    {
-        KernelFail( );
-    }
-    if ( RLIN3_Resume( serial ) != VDI_OK )
-    {
-        KernelFail( );
-    }
-    if ( RIIC_Resume( riic ) != RIIC_RESULT_OK )
-    {
-        KernelFail( );
-    }
+    Profiler_Wakeup ( &kernelProfiler );
+    RLIN3_Wakeup    ( kernelSerial );
+    RIIC_Wakeup     ( kernelLcdBus );
 }
 
 /*-------------------------------------------------------------------------------------------------
     Kernel_EventInit
 -------------------------------------------------------------------------------------------------*/
-void Kernel_EventInit( Kernel_Event * event )
+void    Kernel_EventInit( Kernel_Event *event )
 {
-    event->waitersHead = NULL;
-    event->waitersTail = NULL;
-    event->signaled = 0U;
+    event->waitersHead  = NULL;
+    event->waitersTail  = NULL;
+    event->signaled     = 0U;
 }
 
 /*-------------------------------------------------------------------------------------------------
     Kernel_EventReset
 -------------------------------------------------------------------------------------------------*/
-uint32 Kernel_EventReset( Kernel_Event * event )
+uint32 Kernel_EventReset( Kernel_Event *event )
 {
-    uint32 psw;
-
-    psw = Kernel_ArchLock( );
+    Kernel_DI( );
     if ( event->waitersHead != NULL )
     {
-        Kernel_ArchUnlock( psw );
+        Kernel_EI( );
         return KERNEL_INVALID;
     }
     event->signaled = 0U;
-    Kernel_ArchUnlock( psw );
+    Kernel_EI( );
     return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     Kernel_EventRemoveWaiter
 -------------------------------------------------------------------------------------------------*/
-static void Kernel_EventRemoveWaiter( Kernel_Event * event, TCB * thread )
+static void Kernel_EventRemoveWaiter( Kernel_Event *event, TCB *thread )
 {
-    TCB * previous = NULL;
-    TCB * current = event->waitersHead;
+    TCB *previous = NULL;
+    TCB *current = event->waitersHead;
 
-    while ( current != NULL && current != thread )
+    while ( ( current != NULL )
+         && ( current != thread ) )
     {
         previous = current;
         current = current->waitNext;
     }
     if ( current == NULL )
     {
-        KernelFail( );
+        Kernel_Fail( );
         return;
     }
 
@@ -651,27 +578,30 @@ static void Kernel_EventRemoveWaiter( Kernel_Event * event, TCB * thread )
 /*-------------------------------------------------------------------------------------------------
     Kernel_EventWait
 -------------------------------------------------------------------------------------------------*/
-uint32 Kernel_EventWait( Kernel_Event * event, uint32 timeoutTicks )
+uint32 Kernel_EventWait( Kernel_Event *event, uint32 timeoutTicks )
 {
     uint32 psw;
-    TCB * thread;
+    TCB *thread;
 
-    if ( timeoutTicks > MAX_SLEEP_TICKS || running == 0U )
+    if ( ( timeoutTicks > MAX_SLEEP_TICKS )
+         || ( running == 0U ) )
     {
         return KERNEL_INVALID;
     }
 
-    psw = Kernel_ArchLock( );
+    psw = Kernel_DI( );
     thread = ExeThread;
-    if ( ( psw & 0x20U ) != 0U || thread == NULL || thread == & idleThread )
+    if ( ( Kernel_WereInterruptsDisabled( psw ) != 0U )
+         || ( thread == NULL )
+         || ( thread == &idleThread ) )
     {
-        Kernel_ArchUnlock( psw );
+        Kernel_EI( );
         return KERNEL_INVALID;
     }
     if ( event->signaled != 0U )
     {
         event->signaled = 0U;
-        Kernel_ArchUnlock( psw );
+        Kernel_EI( );
         return KERNEL_OK;
     }
 
@@ -691,27 +621,27 @@ uint32 Kernel_EventWait( Kernel_Event * event, uint32 timeoutTicks )
     }
     event->waitersTail = thread;
     Kernel_RemoveExeThread( );
-    Kernel_Yield( psw );
+    Kernel_Yield( );
     return thread->waitResult;
 }
 
 /*-------------------------------------------------------------------------------------------------
     Kernel_EventSignalFromISR
 -------------------------------------------------------------------------------------------------*/
-uint32 Kernel_EventSignalFromISR( Kernel_Event * event )
+uint32 Kernel_EventSignalFromISR( Kernel_Event *event )
 {
-    uint32 psw;
-    TCB * previous;
-    TCB * current;
-    TCB * best = NULL;
-    TCB * bestPrevious = NULL;
+    TCB *previous;
+    TCB *current;
+    TCB *best = NULL;
+    TCB *bestPrevious = NULL;
 
-    psw = Kernel_ArchLock( );
+    Kernel_DI( );
     previous = NULL;
     current = event->waitersHead;
     while ( current != NULL )
     {
-        if ( best == NULL || current->priority < best->priority )
+        if ( ( best == NULL )
+             || ( current->priority < best->priority ) )
         {
             best = current;
             bestPrevious = previous;
@@ -745,7 +675,7 @@ uint32 Kernel_EventSignalFromISR( Kernel_Event * event )
         best->state = THREAD_READY;
         Kernel_PushThread( best );
     }
-    Kernel_ArchUnlock( psw );
+    Kernel_EI( );
     return KERNEL_OK;
 }
 
@@ -754,19 +684,18 @@ uint32 Kernel_EventSignalFromISR( Kernel_Event * event )
 -------------------------------------------------------------------------------------------------*/
 uint32 Kernel_GetTicks( void )
 {
-    uint32 psw;
     uint32 ticks;
 
-    psw = Kernel_ArchLock( );
+    Kernel_DI( );
     ticks = tickCount;
-    Kernel_ArchUnlock( psw );
+    Kernel_EI( );
     return ticks;
 }
 
 /*-------------------------------------------------------------------------------------------------
-    KernelSchedule
+    Kernel_Schedule
 -------------------------------------------------------------------------------------------------*/
-uint32 * KernelSchedule( uint32 * frame )
+uint32 *Kernel_Schedule( uint32 *frame )
 {
     ExeThread->frame = frame;
     ExeThread->sliceRemaining = KERNEL_TIME_SLICE_MS;
@@ -777,11 +706,13 @@ uint32 * KernelSchedule( uint32 * frame )
 /*-------------------------------------------------------------------------------------------------
     Kernel_InterruptExit
 -------------------------------------------------------------------------------------------------*/
-uint32 * Kernel_InterruptExit( uint32 * frame )
+uint32 *Kernel_InterruptExit( uint32 *frame )
 {
-    TCB * next;
+    TCB *next;
 
-    if ( running == 0U || ExeThread == NULL || frame == NULL )
+    if ( ( running == 0U )
+         || ( ExeThread == NULL )
+         || ( frame == NULL ) )
     {
         return frame;
     }
@@ -799,26 +730,34 @@ uint32 * Kernel_InterruptExit( uint32 * frame )
 /*-------------------------------------------------------------------------------------------------
     KernelTick
 -------------------------------------------------------------------------------------------------*/
-uint32 * KernelTick( uint32 * frame )
+uint32 *KernelTick( uint32 *frame )
 {
-    TCB * thread;
+    TCB *thread;
     uint8 i;
 
     OSTM0_ClearInterrupt( );
+    if ( ExeThread == &idleThread )
+    {
+        Profiler_Record( &kernelProfiler, PROFILER_IDLE_INDEX );
+    }
+    else
+    {
+        Profiler_Record( &kernelProfiler, ( uint8 )( ExeThread - threads ) );
+    }
     ExeThread->frame = frame;
     tickCount++;
-    for ( i = 0U; i < threadCount; i ++ )
+    for ( i = 0U ; i < threadCount ; i ++ )
     {
-        thread = & threads[ i ];
-        if ( ( thread->state == THREAD_SLEEPING ) &&
-            ( ( int32 )( tickCount - thread->wakeTick ) >= 0 ) )
+        thread = &threads[ i ];
+        if ( ( thread->state == THREAD_SLEEPING )
+             && ( ( int32 )( tickCount - thread->wakeTick ) >= 0 ) )
         {
             thread->state = THREAD_READY;
             Kernel_PushThread( thread );
         }
-        else if ( thread->state == THREAD_WAITING_EVENT &&
-                  thread->waitTimeoutEnabled != 0U &&
-                  ( ( int32 )( tickCount - thread->wakeTick ) >= 0 ) )
+        else if ( ( thread->state == THREAD_WAITING_EVENT )
+                  && ( thread->waitTimeoutEnabled != 0U )
+                  && ( ( int32 )( tickCount - thread->wakeTick ) >= 0 ) )
         {
             Kernel_EventRemoveWaiter( thread->waitingEvent, thread );
             thread->waitingEvent = NULL;
@@ -828,7 +767,8 @@ uint32 * KernelTick( uint32 * frame )
             Kernel_PushThread( thread );
         }
     }
-    if ( ( ExeThread != & idleThread ) && ( ExeThread->state == THREAD_READY ) )
+    if ( ( ExeThread != &idleThread )
+         && ( ExeThread->state == THREAD_READY ) )
     {
         ExeThread->sliceRemaining --;
         if ( ExeThread->sliceRemaining == 0U )
@@ -843,25 +783,21 @@ uint32 * KernelTick( uint32 * frame )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    KernelFail
+    Kernel_Fail
 -------------------------------------------------------------------------------------------------*/
-void    KernelFail( void )
+void    Kernel_Fail( void )
 {
-    Kernel_ArchLock( );
-    if ( ledTimerActive != 0U )
-    {
-        ledTimerActive = 0U;
-        TAUJ_Stop( & ledTimer );
-    }
+    Kernel_ArchDisable( );
+    Profiler_Destructor( &kernelProfiler );
     while ( 1 ) ;
 }
 
 /*-------------------------------------------------------------------------------------------------
-    KernelAbort
+    Kernel_Abort
 -------------------------------------------------------------------------------------------------*/
-void    KernelAbort( void )
+void    Kernel_Abort( void )
 {
-
+    while ( 1 ) ;
 }
 
 /*-------------------------------------------------------------------------------------------------

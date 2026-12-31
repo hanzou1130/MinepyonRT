@@ -4,6 +4,7 @@
 #include    <stddef.h>
 #include    "type.h"
 #include    "Kernel.h"
+#include    "Mutex.h"
 #include    "PORT.h"
 #include    "RIIC.h"
 #include    "ICU.h"
@@ -14,6 +15,7 @@
 #define RIIC_UNIT_COUNT             2
 #define RIIC_INTERNAL_CLOCK_HZ      40000000UL
 #define RIIC_TIMEOUT_TICKS_PER_BYTE 20UL
+#define RIIC_POLL_TIMEOUT           2000000UL
 
 #define RIIC_REG8( this, offset ) \
     REG8( ( uintptr )( ( this )->registers ) + ( offset ) )
@@ -79,6 +81,7 @@ static const RIIC_Config riicConfig[ RIIC_UNIT_COUNT ] =
     { 0xFFCA0000UL, 76U, 77U, 79U, 0U, 11U, 12U, 1U },
     { 0xFFCA0080UL, 240U, 241U, 243U, 9U, 0U, 1U, 7U }
 };
+static Mutex riicMutex = MUTEX_INITIALIZER;
 
 static uint32 RIIC_CheckResult( uint32 result );
 
@@ -89,7 +92,7 @@ static uint32 RIIC_CheckResult( uint32 result )
 {
     if ( result != RIIC_RESULT_OK )
     {
-        KernelFail( );
+        Kernel_Fail( );
     }
     return result;
 }
@@ -99,36 +102,32 @@ static uint32 RIIC_CheckResult( uint32 result )
 -------------------------------------------------------------------------------------------------*/
 static void RIIC_SetInterrupts( RIIC * this, uint8 mask )
 {
-    RIIC_IER( this ) = mask;
+    RIIC_IER( this ) = this->polling != 0U ? 0U : mask;
     ( void )RIIC_IER( this );
 }
 
 /*-------------------------------------------------------------------------------------------------
     RIIC_SetupPins
 -------------------------------------------------------------------------------------------------*/
-static uint8 RIIC_SetupPins( RIIC * this )
+static void RIIC_SetupPins( RIIC * this )
 {
     PORT * sda = & this->sda;
     PORT * scl = & this->scl;
 
-    if ( PORT_SetDirection( sda, PORT_INPUT ) != PORT_RESULT_OK ||
-         PORT_SetDirection( scl, PORT_INPUT ) != PORT_RESULT_OK ||
-         PORT_SetMode( sda, PORT_MODE_GPIO ) != PORT_RESULT_OK ||
-         PORT_SetMode( scl, PORT_MODE_GPIO ) != PORT_RESULT_OK ||
-         PORT_SetFunction( sda, this->functionNo ) != PORT_RESULT_OK ||
-         PORT_SetFunction( scl, this->functionNo ) != PORT_RESULT_OK ||
-         PORT_SetPullup( sda, 1U ) != PORT_RESULT_OK ||
-         PORT_SetPullup( scl, 1U ) != PORT_RESULT_OK ||
-         PORT_SetInputBuffer( sda, 1U ) != PORT_RESULT_OK ||
-         PORT_SetInputBuffer( scl, 1U ) != PORT_RESULT_OK ||
-         PORT_SetOpenDrain( sda, 1U ) != PORT_RESULT_OK ||
-         PORT_SetOpenDrain( scl, 1U ) != PORT_RESULT_OK ||
-         PORT_SetBidirection( sda, 1U ) != PORT_RESULT_OK ||
-         PORT_SetBidirection( scl, 1U ) != PORT_RESULT_OK )
-    {
-        return 0U;
-    }
-    return 1U;
+    PORT_SetDirection( sda, PORT_INPUT );
+    PORT_SetDirection( scl, PORT_INPUT );
+    PORT_SetMode( sda, PORT_MODE_GPIO );
+    PORT_SetMode( scl, PORT_MODE_GPIO );
+    PORT_SetFunction( sda, this->functionNo );
+    PORT_SetFunction( scl, this->functionNo );
+    PORT_SetPullup( sda, 1U );
+    PORT_SetPullup( scl, 1U );
+    PORT_SetInputBuffer( sda, 1U );
+    PORT_SetInputBuffer( scl, 1U );
+    PORT_SetOpenDrain( sda, 1U );
+    PORT_SetOpenDrain( scl, 1U );
+    PORT_SetBidirection( sda, 1U );
+    PORT_SetBidirection( scl, 1U );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -149,9 +148,10 @@ static void RIIC_Finish( RIIC * this, uint32 result )
     RIIC_SetInterrupts( this, 0U );
     this->result = result;
     this->state = RIIC_IDLE;
-    if ( Kernel_EventSignalFromISR( & this->event ) != KERNEL_OK )
+    if ( ( this->polling == 0U )
+         && ( Kernel_EventSignalFromISR( & this->event ) != KERNEL_OK ) )
     {
-        KernelFail( );
+        Kernel_Fail( );
     }
 }
 
@@ -182,12 +182,14 @@ static void RIIC_TransmitInterrupt( void * context )
         RIIC_DRT( this ) = ( uint8 )( this->address << 1U );
         this->state = RIIC_SEND_DATA;
     }
-    else if ( this->state == RIIC_SEND_DATA && this->index < this->size )
+    else if ( ( this->state == RIIC_SEND_DATA )
+              && ( this->index < this->size ) )
     {
         RIIC_DRT( this ) = this->data[ this->index ];
         this->index ++;
     }
-    if ( this->state == RIIC_SEND_DATA && this->index == this->size )
+    if ( ( this->state == RIIC_SEND_DATA )
+         && ( this->index == this->size ) )
     {
         this->state = RIIC_WAIT_END;
         RIIC_SetInterrupts( this, IER_TEIE | IER_ERRORS );
@@ -206,7 +208,8 @@ static void RIIC_EndInterrupt( void * context )
     {
         RIIC_SetInterrupts( this, ( uint8 )( RIIC_IER( this ) & ~ IER_TEIE ) );
     }
-    else if ( this->state == RIIC_WAIT_END && ( status & SR2_TEND ) != 0U )
+    else if ( ( this->state == RIIC_WAIT_END )
+              && ( ( status & SR2_TEND ) != 0U ) )
     {
         RIIC_SR2( this ) = ( uint8 )( 0xFFU ^ ( SR2_TEND | SR2_STOP ) );
         ( void )RIIC_SR2( this );
@@ -233,10 +236,10 @@ static void RIIC_EventInterrupt( void * context )
     {
         RIIC_SetInterrupts( this, 0U );
         RIIC_CR1( this ) = CR1_ICE | CR1_IICRST | CR1_SOWP;
-        this->initialized = 0U;
         RIIC_Finish( this, RIIC_RESULT_TIMEOUT );
     }
-    else if ( this->state == RIIC_WAIT_BUS && ( status & SR2_STOP ) != 0U )
+    else if ( ( this->state == RIIC_WAIT_BUS )
+              && ( ( status & SR2_STOP ) != 0U ) )
     {
         RIIC_ClearStatus( this );
         if ( ( RIIC_CR2( this ) & CR2_BBSY ) == 0U )
@@ -259,12 +262,83 @@ static void RIIC_EventInterrupt( void * context )
                 RIIC_CR2( this ) = ( uint8 )( RIIC_CR2( this ) | CR2_SP );
             }
         }
-        if ( ( status & SR2_STOP ) != 0U && this->state == RIIC_WAIT_STOP )
+        if ( ( ( status & SR2_STOP ) != 0U )
+             && ( this->state == RIIC_WAIT_STOP ) )
         {
             uint32 result = this->result;
             RIIC_ClearStatus( this );
             RIIC_Finish( this, result );
         }
+    }
+}
+
+/*-------------------------------------------------------------------------------------------------
+    RIIC_PollStep
+-------------------------------------------------------------------------------------------------*/
+static void RIIC_PollStep( RIIC * this )
+{
+    uint8 status = RIIC_SR2( this );
+
+    if ( ( ( status & ( SR2_AL | SR2_NACKF | SR2_TMOF ) ) != 0U )
+         || ( ( this->state == RIIC_WAIT_STOP )
+             && ( ( status & SR2_STOP ) != 0U ) ) )
+    {
+        RIIC_EventInterrupt( this );
+    }
+    else if ( this->state == RIIC_WAIT_BUS )
+    {
+        if ( ( RIIC_CR2( this ) & CR2_BBSY ) == 0U )
+        {
+            RIIC_ClearStatus( this );
+            RIIC_Start( this );
+        }
+    }
+    else if ( ( ( this->state == RIIC_SEND_ADDRESS )
+                  || ( this->state == RIIC_SEND_DATA ) )
+              && ( ( status & SR2_TDRE ) != 0U ) )
+    {
+        RIIC_TransmitInterrupt( this );
+    }
+    else if ( ( this->state == RIIC_WAIT_END )
+              && ( ( status & SR2_TEND ) != 0U ) )
+    {
+        RIIC_EndInterrupt( this );
+    }
+}
+
+/*-------------------------------------------------------------------------------------------------
+    RIIC_PollTransfer
+-------------------------------------------------------------------------------------------------*/
+static void RIIC_PollTransfer( RIIC * this )
+{
+    uint32 remaining = RIIC_POLL_TIMEOUT;
+    uint32 previousState;
+    uint16 previousIndex;
+
+    while ( ( this->state != RIIC_IDLE )
+         && ( remaining != 0UL ) )
+    {
+        previousState = this->state;
+        previousIndex = this->index;
+        RIIC_PollStep( this );
+        if ( ( previousState != this->state )
+             || ( previousIndex != this->index ) )
+        {
+            remaining = RIIC_POLL_TIMEOUT;
+        }
+        else
+        {
+            remaining--;
+        }
+    }
+    if ( this->state != RIIC_IDLE )
+    {
+        if ( this->state != RIIC_WAIT_BUS )
+        {
+            RIIC_CR1( this ) = CR1_ICE | CR1_IICRST | CR1_SOWP;
+        }
+        this->state = RIIC_IDLE;
+        this->result = RIIC_RESULT_TIMEOUT;
     }
 }
 
@@ -277,7 +351,7 @@ static void RIIC_CalculateBitRate ( uint32 clockHz, uint32 * clockSelect, uint32
     uint32 br;
 
     br = 0x1FUL;
-    for ( cks = 0UL; cks < 8UL; cks ++ )
+    for ( cks = 0UL ; cks < 8UL ; cks ++ )
     {
         uint32 iicClock;
         uint32 cycles;
@@ -287,7 +361,8 @@ static void RIIC_CalculateBitRate ( uint32 clockHz, uint32 * clockSelect, uint32
         iicClock = RIIC_INTERNAL_CLOCK_HZ >> cks;
         cycles = iicClock / clockHz;
         halfPeriod = cycles / 2UL;
-        if ( ( ( cycles & 1UL ) != 0UL ) || ( ( iicClock % clockHz ) != 0UL ) )
+        if ( ( ( cycles & 1UL ) != 0UL )
+             || ( ( iicClock % clockHz ) != 0UL ) )
         {
             halfPeriod ++;
         }
@@ -315,27 +390,12 @@ static void RIIC_CalculateBitRate ( uint32 clockHz, uint32 * clockSelect, uint32
 /*-------------------------------------------------------------------------------------------------
     RIIC_DisableInterrupts
 -------------------------------------------------------------------------------------------------*/
-static uint8 RIIC_DisableInterrupts( RIIC * this )
+static void RIIC_DisableInterrupts( RIIC * this )
 {
-    uint8 result = 1U;
-
-    if ( ICU_Disable( this->transmitChannel ) != ICU_RESULT_OK )
-    {
-        result = 0U;
-    }
-    if ( ICU_Disable( this->eventChannel ) != ICU_RESULT_OK )
-    {
-        result = 0U;
-    }
-    if ( ICU_Disable( this->endChannel ) != ICU_RESULT_OK )
-    {
-        result = 0U;
-    }
-    if ( ICU_ClrRF( this->transmitChannel ) != ICU_RESULT_OK )
-    {
-        result = 0U;
-    }
-    return result;
+    ICU_Disable( this->transmitChannel );
+    ICU_Disable( this->eventChannel );
+    ICU_Disable( this->endChannel );
+    ICU_ClrRF( this->transmitChannel );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -346,13 +406,10 @@ static uint32 RIIC_Configure( RIIC * this, uint32 clockHz )
     uint32 cks;
     uint32 br;
 
-    this->initialized = 0U;
+    RIIC_DisableInterrupts( this );
     this->state = RIIC_IDLE;
     Kernel_EventInit( & this->event );
-    if ( RIIC_SetupPins( this ) == 0U )
-    {
-        return RIIC_RESULT_INVALID;
-    }
+    RIIC_SetupPins( this );
 
     RIIC_CR1( this ) = ( uint8 )( CR1_IICRST | CR1_SOWP );
     RIIC_CR1( this ) = ( uint8 )( CR1_IICRST | CR1_ICE | CR1_SOWP );
@@ -370,29 +427,21 @@ static uint32 RIIC_Configure( RIIC * this, uint32 clockHz )
 
     RIIC_ClearStatus( this );
     RIIC_CR1( this ) = ( uint8 )( CR1_ICE | CR1_SOWP );
-    if ( PORT_SetMode( & this->sda, PORT_MODE_PERIPHERAL ) != PORT_RESULT_OK ||
-         PORT_SetMode( & this->scl, PORT_MODE_PERIPHERAL ) != PORT_RESULT_OK ||
-         PORT_SetDirection( & this->sda, PORT_OUTPUT ) != PORT_RESULT_OK ||
-         PORT_SetDirection( & this->scl, PORT_OUTPUT ) != PORT_RESULT_OK )
-    {
-        return RIIC_RESULT_INVALID;
-    }
+    PORT_SetMode( & this->sda, PORT_MODE_PERIPHERAL );
+    PORT_SetMode( & this->scl, PORT_MODE_PERIPHERAL );
+    PORT_SetDirection( & this->sda, PORT_OUTPUT );
+    PORT_SetDirection( & this->scl, PORT_OUTPUT );
 
-    if ( ICU_SetCallback( this->transmitChannel, RIIC_TransmitInterrupt, this ) != ICU_RESULT_OK ||
-         ICU_SetCallback( this->eventChannel, RIIC_EventInterrupt, this ) != ICU_RESULT_OK ||
-         ICU_SetCallback( this->endChannel, RIIC_EndInterrupt, this ) != ICU_RESULT_OK ||
-         ICU_ClrRF( this->transmitChannel ) != ICU_RESULT_OK ||
-         ICU_Enable( this->transmitChannel ) != ICU_RESULT_OK ||
-         ICU_Enable( this->eventChannel ) != ICU_RESULT_OK ||
-         ICU_Enable( this->endChannel ) != ICU_RESULT_OK )
-    {
-        if ( RIIC_DisableInterrupts( this ) == 0U )
-        {
-            KernelFail( );
-        }
-        return RIIC_RESULT_INVALID;
-    }
-    this->initialized = 1U;
+    /* Publish the callbacks before an ISR can run. */
+    Kernel_DI( );
+    ICU_SetCallback( this->transmitChannel, RIIC_TransmitInterrupt, this );
+    ICU_SetCallback( this->eventChannel, RIIC_EventInterrupt, this );
+    ICU_SetCallback( this->endChannel, RIIC_EndInterrupt, this );
+    ICU_ClrRF( this->transmitChannel );
+    ICU_Enable( this->transmitChannel );
+    ICU_Enable( this->eventChannel );
+    ICU_Enable( this->endChannel );
+    Kernel_EI( );
     return RIIC_RESULT_OK;
 }
 
@@ -409,21 +458,23 @@ static void RIIC_ReleaseInterrupts( RIIC * this )
 /*-------------------------------------------------------------------------------------------------
     RIIC_Constructor
 -------------------------------------------------------------------------------------------------*/
-void RIIC_Constructor( RIIC * this, uint8 unit )
+void    RIIC_Constructor( RIIC * this , uint8 unit )
 {
+    static const Mutex unlocked = MUTEX_INITIALIZER;
     const RIIC_Config * config;
-    uint8 i;
+    uint8   i;
 
-    for ( i = 0U; i < RIIC_UNIT_COUNT; i ++ )
+    for ( i = 0U ; i < RIIC_UNIT_COUNT ; i ++ )
     {
         if ( ICU_GetContext( riicConfig[ i ].transmitChannel ) == this )
         {
-            KernelFail( );
+            Kernel_Fail( );
             return;
         }
     }
 
     this->registers = NULL;
+    this->transferMutex = unlocked;
     this->data = NULL;
     this->clockHz = 0UL;
     this->size = 0U;
@@ -435,10 +486,10 @@ void RIIC_Constructor( RIIC * this, uint8 unit )
     this->functionNo = 0U;
     this->state = RIIC_IDLE;
     this->result = RIIC_RESULT_INVALID;
-    this->initialized = 0U;
     this->owned = 0U;
     this->stopping = 0U;
     this->stopped = 0U;
+    this->polling = 0U;
     Kernel_EventInit( & this->event );
 
     if ( ( uint32 )unit >= ( uint32 )RIIC_UNIT_COUNT )
@@ -462,33 +513,33 @@ void RIIC_Constructor( RIIC * this, uint8 unit )
 -------------------------------------------------------------------------------------------------*/
 uint32 RIIC_Initialize( RIIC * this, uint32 clockHz )
 {
-    uint32 psw;
-    uint32 result;
+    uint32 result = RIIC_RESULT_INVALID;
     void * owner;
 
-    if ( this->registers == NULL || this->initialized != 0U || clockHz == 0UL )
+    if ( ( this->registers == NULL )
+         || ( clockHz == 0UL ) )
     {
         return RIIC_RESULT_INVALID;
     }
-    psw = Kernel_ArchLock( );
+    MutexLock( &riicMutex );
     owner = ICU_GetContext( this->transmitChannel );
-    if ( ( owner != NULL && owner != this ) ||
-         this->initialized != 0U || this->owned != 0U ||
-         this->stopping != 0U || this->stopped != 0U )
+    if ( ( ( owner == NULL )
+             || ( owner == this ) )
+         && ( this->owned == 0U )
+         && ( this->stopping == 0U )
+         && ( this->stopped == 0U ) )
     {
-        Kernel_ArchUnlock( psw );
-        return RIIC_RESULT_INVALID;
+        result = RIIC_Configure( this, clockHz );
+        if ( result == RIIC_RESULT_OK )
+        {
+            this->clockHz = clockHz;
+        }
+        else
+        {
+            RIIC_ReleaseInterrupts( this );
+        }
     }
-    result = RIIC_Configure( this, clockHz );
-    if ( result == RIIC_RESULT_OK )
-    {
-        this->clockHz = clockHz;
-    }
-    else
-    {
-        RIIC_ReleaseInterrupts( this );
-    }
-    Kernel_ArchUnlock( psw );
+    MutexUnlock( &riicMutex );
     return result;
 }
 
@@ -497,86 +548,88 @@ uint32 RIIC_Initialize( RIIC * this, uint32 clockHz )
 -------------------------------------------------------------------------------------------------*/
 uint32 RIIC_Stop( RIIC * this )
 {
-    uint32 psw;
+    uint32 waitResult;
+    uint32 result = RIIC_RESULT_OK;
 
-    if ( ICU_GetContext( this->transmitChannel ) != this || Kernel_IsThreadContext( ) == 0U )
+    if ( ( ICU_GetContext( this->transmitChannel ) != this )
+         || ( Kernel_IsThreadContext( ) == 0U ) )
     {
         return RIIC_CheckResult( RIIC_RESULT_INVALID );
     }
-    psw = Kernel_ArchLock( );
-    if ( this->initialized == 0U || this->stopping != 0U || this->stopped != 0U )
+    MutexLock( &riicMutex );
+    if ( ( this->stopping != 0U )
+         || ( this->stopped != 0U ) )
     {
-        Kernel_ArchUnlock( psw );
-        return RIIC_CheckResult( RIIC_RESULT_INVALID );
+        result = RIIC_RESULT_INVALID;
     }
-    this->stopping = 1U;
-    while ( this->owned != 0U )
+    else
     {
-        Kernel_ArchUnlock( psw );
-        if ( Kernel_Wait( 1U ) != KERNEL_OK )
+        this->stopping = 1U;
+        while ( this->owned != 0U )
         {
-            psw = Kernel_ArchLock( );
-            this->stopping = 0U;
-            Kernel_ArchUnlock( psw );
-            return RIIC_CheckResult( RIIC_RESULT_INVALID );
+            MutexUnlock( &riicMutex );
+            waitResult = Kernel_Wait( 1U );
+            MutexLock( &riicMutex );
+            if ( waitResult != KERNEL_OK )
+            {
+                result = RIIC_RESULT_INVALID;
+                break;
+            }
         }
-        psw = Kernel_ArchLock( );
-    }
-    if ( this->initialized == 0U || ( RIIC_CR2( this ) & CR2_BBSY ) != 0U )
-    {
+        if ( result == RIIC_RESULT_OK )
+        {
+            Kernel_DI( );
+            if ( ( RIIC_CR2( this ) & CR2_BBSY ) != 0U )
+            {
+                result = RIIC_RESULT_INVALID;
+            }
+            else
+            {
+                RIIC_SetInterrupts( this, 0U );
+                RIIC_DisableInterrupts( this );
+                RIIC_CR1( this ) = ( uint8 )( CR1_ICE | CR1_IICRST | CR1_SOWP );
+            }
+            Kernel_EI( );
+        }
+        if ( result == RIIC_RESULT_OK )
+        {
+            PORT_SetDirection( & this->sda, PORT_INPUT );
+            PORT_SetDirection( & this->scl, PORT_INPUT );
+            PORT_SetMode( & this->sda, PORT_MODE_GPIO );
+            PORT_SetMode( & this->scl, PORT_MODE_GPIO );
+            RIIC_CR1( this ) = ( uint8 )( CR1_IICRST | CR1_SOWP );
+            this->stopped = 1U;
+        }
         this->stopping = 0U;
-        Kernel_ArchUnlock( psw );
-        return RIIC_CheckResult( RIIC_RESULT_INVALID );
     }
-    this->initialized = 0U;
-    RIIC_SetInterrupts( this, 0U );
-    if ( RIIC_DisableInterrupts( this ) == 0U )
-    {
-        this->stopping = 0U;
-        Kernel_ArchUnlock( psw );
-        return RIIC_CheckResult( RIIC_RESULT_INVALID );
-    }
-    RIIC_CR1( this ) = ( uint8 )( CR1_ICE | CR1_IICRST | CR1_SOWP );
-    if ( PORT_SetDirection( & this->sda, PORT_INPUT ) != PORT_RESULT_OK ||
-         PORT_SetDirection( & this->scl, PORT_INPUT ) != PORT_RESULT_OK ||
-         PORT_SetMode( & this->sda, PORT_MODE_GPIO ) != PORT_RESULT_OK ||
-         PORT_SetMode( & this->scl, PORT_MODE_GPIO ) != PORT_RESULT_OK )
-    {
-        this->stopping = 0U;
-        Kernel_ArchUnlock( psw );
-        return RIIC_CheckResult( RIIC_RESULT_INVALID );
-    }
-    RIIC_CR1( this ) = ( uint8 )( CR1_IICRST | CR1_SOWP );
-    this->stopped = 1U;
-    this->stopping = 0U;
-    Kernel_ArchUnlock( psw );
-    return RIIC_RESULT_OK;
+    MutexUnlock( &riicMutex );
+    return RIIC_CheckResult( result );
 }
 
 /*-------------------------------------------------------------------------------------------------
-    RIIC_Resume
+    RIIC_Wakeup
 -------------------------------------------------------------------------------------------------*/
-uint32 RIIC_Resume( RIIC * this )
+uint32 RIIC_Wakeup( RIIC * this )
 {
-    uint32 psw;
-    uint32 result;
+    uint32 result = RIIC_RESULT_INVALID;
 
-    if ( ICU_GetContext( this->transmitChannel ) != this || Kernel_IsThreadContext( ) == 0U )
+    if ( ( ICU_GetContext( this->transmitChannel ) != this )
+         || ( Kernel_IsThreadContext( ) == 0U ) )
     {
         return RIIC_CheckResult( RIIC_RESULT_INVALID );
     }
-    psw = Kernel_ArchLock( );
-    if ( this->stopped == 0U || this->stopping != 0U || this->owned != 0U )
+    MutexLock( &riicMutex );
+    if ( ( this->stopped != 0U )
+         && ( this->stopping == 0U )
+         && ( this->owned == 0U ) )
     {
-        Kernel_ArchUnlock( psw );
-        return RIIC_CheckResult( RIIC_RESULT_INVALID );
+        result = RIIC_Configure( this, this->clockHz );
+        if ( result == RIIC_RESULT_OK )
+        {
+            this->stopped = 0U;
+        }
     }
-    result = RIIC_Configure( this, this->clockHz );
-    if ( result == RIIC_RESULT_OK )
-    {
-        this->stopped = 0U;
-    }
-    Kernel_ArchUnlock( psw );
+    MutexUnlock( &riicMutex );
     return RIIC_CheckResult( result );
 }
 
@@ -585,38 +638,45 @@ uint32 RIIC_Resume( RIIC * this )
 -------------------------------------------------------------------------------------------------*/
 uint32 RIIC_Write( RIIC * this, uint8 address7, const uint8 * data, uint16 size )
 {
-    uint32 psw;
     uint32 waitResult;
     uint32 result;
 
-    if ( ICU_GetContext( this->transmitChannel ) != this || address7 > 0x7FU ||
-         Kernel_IsThreadContext( ) == 0U )
+    if ( ( ICU_GetContext( this->transmitChannel ) != this )
+         || ( address7 > 0x7FU )
+         || ( ( Kernel_IsRunning( ) != 0U )
+             && ( Kernel_IsThreadContext( ) == 0U ) ) )
     {
         return RIIC_CheckResult( RIIC_RESULT_INVALID );
     }
-    psw = Kernel_ArchLock( );
-    if ( this->initialized == 0U || this->owned != 0U || this->stopping != 0U ||
-         this->stopped != 0U || ( psw & 0x20U ) != 0U )
+    MutexLock( &this->transferMutex );
+    MutexLock( &riicMutex );
+    if ( ( this->owned != 0U )
+         || ( this->stopping != 0U )
+         || ( this->stopped != 0U ) )
     {
-        Kernel_ArchUnlock( psw );
+        MutexUnlock( &riicMutex );
+        MutexUnlock( &this->transferMutex );
         return RIIC_CheckResult( RIIC_RESULT_INVALID );
     }
     this->owned = 1U;
-    Kernel_ArchUnlock( psw );
-    if ( Kernel_EventReset( & this->event ) != KERNEL_OK ||
-         ICU_ClrRF( this->transmitChannel ) != ICU_RESULT_OK )
+    this->polling = ( uint8 )( Kernel_IsRunning( ) == 0U );
+    MutexUnlock( &riicMutex );
+    if ( Kernel_EventReset( & this->event ) != KERNEL_OK )
     {
-        psw = Kernel_ArchLock( );
+        MutexLock( &riicMutex );
         this->owned = 0U;
-        Kernel_ArchUnlock( psw );
+        this->polling = 0U;
+        MutexUnlock( &riicMutex );
+        MutexUnlock( &this->transferMutex );
         return RIIC_CheckResult( RIIC_RESULT_INVALID );
     }
+    ICU_ClrRF( this->transmitChannel );
     this->address = address7;
     this->data = data;
     this->size = size;
     this->index = 0U;
     this->result = RIIC_RESULT_OK;
-    psw = Kernel_ArchLock( );
+    Kernel_DI( );
     RIIC_ClearStatus( this );
     if ( ( RIIC_CR2( this ) & CR2_BBSY ) != 0U )
     {
@@ -627,24 +687,35 @@ uint32 RIIC_Write( RIIC * this, uint8 address7, const uint8 * data, uint16 size 
     {
         RIIC_Start( this );
     }
-    Kernel_ArchUnlock( psw );
-    waitResult = Kernel_EventWait( & this->event,
-                                   ( ( uint32 )size + 1UL ) * RIIC_TIMEOUT_TICKS_PER_BYTE );
-    psw = Kernel_ArchLock( );
+    Kernel_EI( );
+    if ( this->polling != 0U )
+    {
+        RIIC_PollTransfer( this );
+        waitResult = KERNEL_OK;
+    }
+    else
+    {
+        waitResult = Kernel_EventWait( & this->event,
+                                       ( ( uint32 )size + 1UL ) * RIIC_TIMEOUT_TICKS_PER_BYTE );
+    }
+    Kernel_DI( );
     if ( this->state != RIIC_IDLE )
     {
         RIIC_SetInterrupts( this, 0U );
         if ( this->state != RIIC_WAIT_BUS )
         {
             RIIC_CR1( this ) = CR1_ICE | CR1_IICRST | CR1_SOWP;
-            this->initialized = 0U;
         }
         this->state = RIIC_IDLE;
         this->result = ( waitResult == KERNEL_TIMEOUT ) ? RIIC_RESULT_TIMEOUT : RIIC_RESULT_INVALID;
     }
     result = this->result;
     this->data = NULL;
+    this->polling = 0U;
+    Kernel_EI( );
+    MutexLock( &riicMutex );
     this->owned = 0U;
-    Kernel_ArchUnlock( psw );
+    MutexUnlock( &riicMutex );
+    MutexUnlock( &this->transferMutex );
     return RIIC_CheckResult( result );
 }

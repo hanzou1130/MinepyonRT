@@ -1,0 +1,197 @@
+/*-------------------------------------------------------------------------------------------------
+    include
+-------------------------------------------------------------------------------------------------*/
+#include <stdio.h>
+#include "type.h"
+#include "ENC.h"
+#include "Kernel.h"
+#include "LCD2004.h"
+#include "STBC.h"
+#include "ThreadENC.h"
+
+/*-------------------------------------------------------------------------------------------------
+    define
+-------------------------------------------------------------------------------------------------*/
+#define THREAD_ENC_INTERVAL_TICKS    10U
+#define THREAD_ENC_LCD_ROW           3U
+#define THREAD_ENC_COUNTS_PER_NOTCH  4U
+#define THREAD_ENC_RETENTION_MAGIC   0x454E4331UL
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadENC_RetentionState
+-------------------------------------------------------------------------------------------------*/
+typedef struct
+{
+    uint32 magic;
+    uint32 counter;
+    int32 displayCount;
+    int32 countRemainder;
+    uint32 checksum;
+} ThreadENC_RetentionState;
+
+/*-------------------------------------------------------------------------------------------------
+    object
+-------------------------------------------------------------------------------------------------*/
+extern volatile ThreadENC_RetentionState ThreadENC_Retention;
+static ENC threadEncoder;
+static LCD2004 *threadEncDisplay;
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadENC_RetentionChecksum
+-------------------------------------------------------------------------------------------------*/
+static uint32 ThreadENC_RetentionChecksum( uint16 count, int32 displayCount, int32 countRemainder )
+{
+    uint32 checksum;
+
+    checksum = 2166136261UL;
+    checksum = ( checksum ^ ( uint32 )count ) * 16777619UL;
+    checksum = ( checksum ^ ( uint32 )displayCount ) * 16777619UL;
+    checksum = ( checksum ^ ( uint32 )countRemainder ) * 16777619UL;
+    return checksum;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadENC_LoadRetention
+-------------------------------------------------------------------------------------------------*/
+static uint8 ThreadENC_LoadRetention( uint16 *count, int32 *displayCount, int32 *countRemainder )
+{
+    uint32 retainedCount;
+    int32 retainedDisplayCount;
+    int32 retainedCountRemainder;
+    uint32 checksum;
+
+    if ( ThreadENC_Retention.magic != THREAD_ENC_RETENTION_MAGIC )
+    {
+        return 0U;
+    }
+    retainedCount = ThreadENC_Retention.counter;
+    retainedDisplayCount = ThreadENC_Retention.displayCount;
+    retainedCountRemainder = ThreadENC_Retention.countRemainder;
+    checksum = ThreadENC_Retention.checksum;
+    if ( ( retainedCount > 0xFFFFUL )
+         || ( retainedCountRemainder <= -( int32 )THREAD_ENC_COUNTS_PER_NOTCH )
+         || ( retainedCountRemainder >= ( int32 )THREAD_ENC_COUNTS_PER_NOTCH )
+         || ( checksum != ThreadENC_RetentionChecksum( ( uint16 )retainedCount,
+                                                        retainedDisplayCount,
+                                                        retainedCountRemainder ) ) )
+    {
+        return 0U;
+    }
+    *count = ( uint16 )retainedCount;
+    *displayCount = retainedDisplayCount;
+    *countRemainder = retainedCountRemainder;
+    return 1U;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadENC_ClearRetention
+-------------------------------------------------------------------------------------------------*/
+static void ThreadENC_ClearRetention( void )
+{
+    Kernel_DI( );
+    ThreadENC_Retention.magic = 0U;
+    Kernel_EI( );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadENC_SaveRetention
+-------------------------------------------------------------------------------------------------*/
+static void ThreadENC_SaveRetention( uint16 count, int32 displayCount, int32 countRemainder )
+{
+    uint32 checksum = ThreadENC_RetentionChecksum( count, displayCount, countRemainder );
+
+    Kernel_DI( );
+    ThreadENC_Retention.magic = 0U;
+    ThreadENC_Retention.counter = ( uint32 )count;
+    ThreadENC_Retention.displayCount = displayCount;
+    ThreadENC_Retention.countRemainder = countRemainder;
+    ThreadENC_Retention.checksum = checksum;
+    ThreadENC_Retention.magic = THREAD_ENC_RETENTION_MAGIC;
+    Kernel_EI( );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadENC_Configure
+-------------------------------------------------------------------------------------------------*/
+void ThreadENC_Configure( LCD2004 *lcd )
+{
+    threadEncDisplay = lcd;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadENC
+-------------------------------------------------------------------------------------------------*/
+void ThreadENC( void )
+{
+    uint16 count;
+    uint16 previousCount;
+    int32 countDifference;
+    int32 countRemainder;
+    int32 displayCount;
+    char message[ 20 ];
+
+    previousCount = 0U;
+    countRemainder = 0;
+    displayCount = 0;
+    if ( STBC_WasDeepstopWakeup( ) != 0U )
+    {
+        if ( ThreadENC_LoadRetention( &previousCount, &displayCount, &countRemainder ) == 0U )
+        {
+            ThreadENC_ClearRetention( );
+        }
+    }
+    else
+    {
+        ThreadENC_ClearRetention( );
+    }
+
+    ENC_Constructor( &threadEncoder );
+    if ( ENC_Initialize( &threadEncoder, previousCount ) != ENC_RESULT_OK )
+    {
+        Kernel_Fail( );
+        return;
+    }
+    if ( ENC_Start( &threadEncoder ) != ENC_RESULT_OK )
+    {
+        ENC_Destructor( &threadEncoder );
+        Kernel_Fail( );
+        return;
+    }
+
+    for ( ; ; )
+    {
+        if ( ENC_GetCount( &threadEncoder, &count ) != ENC_RESULT_OK )
+        {
+            ENC_Destructor( &threadEncoder );
+            Kernel_Fail( );
+            return;
+        }
+        countDifference = ( int32 )count - ( int32 )previousCount;
+        if ( countDifference > 0x7FFF )
+        {
+            countDifference -= 0x10000L;
+        }
+        else if ( countDifference < -0x8000 )
+        {
+            countDifference += 0x10000L;
+        }
+        previousCount = count;
+        countRemainder -= countDifference;
+        displayCount += countRemainder / ( int32 )THREAD_ENC_COUNTS_PER_NOTCH;
+        countRemainder %= ( int32 )THREAD_ENC_COUNTS_PER_NOTCH;
+        ThreadENC_SaveRetention( previousCount, displayCount, countRemainder );
+        sprintf( message, "ENC: %ld ", ( long )displayCount );
+        if ( LCD_WriteStringAt( threadEncDisplay, THREAD_ENC_LCD_ROW, 0U, message ) != RIIC_RESULT_OK )
+        {
+            ENC_Destructor( &threadEncoder );
+            Kernel_Fail( );
+            return;
+        }
+        if ( Kernel_Wait( THREAD_ENC_INTERVAL_TICKS ) != KERNEL_OK )
+        {
+            ENC_Destructor( &threadEncoder );
+            Kernel_Fail( );
+            return;
+        }
+    }
+}

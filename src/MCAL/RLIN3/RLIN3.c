@@ -52,8 +52,8 @@
 /*-------------------------------------------------------------------------------------------------
     object
 -------------------------------------------------------------------------------------------------*/
-static Mutex serialMutex = Mutex_INITIALIZER;
-static Mutex receiveMutex = Mutex_INITIALIZER;
+static Mutex serialMutex = MUTEX_INITIALIZER;
+static Mutex receiveMutex = MUTEX_INITIALIZER;
 static RLIN3 * receiveDevice;
 static RLIN3 * transmitDevice;
 
@@ -64,7 +64,7 @@ static uint32 RLIN3_CheckResult( uint32 result )
 {
     if ( result != VDI_OK )
     {
-        KernelFail( );
+        Kernel_Fail( );
     }
     return result;
 }
@@ -100,7 +100,7 @@ static void RLIN3_ReceiveFault( RLIN3 * this )
     this->rxLastCR = 0U;
     if ( Kernel_EventSignalFromISR( & this->rxEvent ) != KERNEL_OK )
     {
-        KernelFail( );
+        Kernel_Fail( );
     }
 }
 
@@ -122,9 +122,10 @@ static void RLIN3_ReceiveByte( RLIN3 * this, uint8 byte )
             this->rxBuffer[ this->rxWrite ] = byte;
             this->rxWrite = next;
             this->rxLastCR = ( uint8 )( byte == '\r' );
-            if ( wasEmpty != 0U && Kernel_EventSignalFromISR( & this->rxEvent ) != KERNEL_OK )
+            if ( ( wasEmpty != 0U )
+                 && ( Kernel_EventSignalFromISR( & this->rxEvent ) != KERNEL_OK ) )
             {
-                KernelFail( );
+                Kernel_Fail( );
             }
             return;
         }
@@ -133,10 +134,11 @@ static void RLIN3_ReceiveByte( RLIN3 * this, uint8 byte )
         this->rxDropping = 1U;
         if ( Kernel_EventSignalFromISR( & this->rxEvent ) != KERNEL_OK )
         {
-            KernelFail( );
+            Kernel_Fail( );
         }
     }
-    if ( this->rxLastCR != 0U && byte == '\n' )
+    if ( ( this->rxLastCR != 0U )
+         && ( byte == '\n' ) )
     {
         this->rxDropping = 0U;
         this->rxResyncAfterStop = 0U;
@@ -165,12 +167,12 @@ static void RLIN3_TransmitInterrupt( void * context )
     ( void )context;
     if ( device == NULL )
     {
-        KernelFail( );
+        Kernel_Fail( );
         return;
     }
     if ( ICU_ClrRF( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK )
     {
-        KernelFail( );
+        Kernel_Fail( );
     }
     if ( device->txActive == 0U )
     {
@@ -184,10 +186,10 @@ static void RLIN3_TransmitInterrupt( void * context )
 
     device->txActive = 0U;
     device->txText = NULL;
-    if ( ICU_Disable( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK ||
-         Kernel_EventSignalFromISR( & device->txEvent ) != KERNEL_OK )
+    if ( ( ICU_Disable( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK )
+         || ( Kernel_EventSignalFromISR( & device->txEvent ) != KERNEL_OK ) )
     {
-        KernelFail( );
+        Kernel_Fail( );
     }
 }
 
@@ -244,7 +246,7 @@ static void RLIN3_StatusInterrupt( void * context )
         }
         if ( ICU_ClrRF( RLIN3_RX_CHANNEL ) != ICU_RESULT_OK )
         {
-            KernelFail( );
+            Kernel_Fail( );
         }
     }
 }
@@ -256,7 +258,7 @@ static uint32 RLIN3_WaitForMode( RLIN3 * this, uint8 resetMode )
 {
     uint32 count;
 
-    for ( count = 0UL; count < RLIN3_TIMEOUT_LOOP; count ++ )
+    for ( count = 0UL ; count < RLIN3_TIMEOUT_LOOP ; count ++ )
     {
         if ( resetMode != 0U )
         {
@@ -277,26 +279,26 @@ static uint32 RLIN3_WaitForMode( RLIN3 * this, uint8 resetMode )
 /*-------------------------------------------------------------------------------------------------
     RLIN3_SetupPins
 -------------------------------------------------------------------------------------------------*/
-static PORT_Result RLIN3_SetupPins( void )
+static uint32 RLIN3_SetupPins( void )
 {
     PORT tx;
     PORT rx;
 
     PORT_Constructor( &tx, RLIN3_PORT, RLIN3_PIN_TX, PORT_OUTPUT );
     PORT_Constructor( &rx, RLIN3_PORT, RLIN3_PIN_RX, PORT_INPUT );
-    if ( PORT_SetMode( &tx, PORT_MODE_GPIO ) != PORT_RESULT_OK ||
-         PORT_SetMode( &rx, PORT_MODE_GPIO ) != PORT_RESULT_OK ||
-         PORT_SetPeripheralInput( &tx, 0U ) != PORT_RESULT_OK ||
-         PORT_SetPeripheralInput( &rx, 0U ) != PORT_RESULT_OK ||
-         PORT_SetBidirection( &tx, 0U ) != PORT_RESULT_OK ||
-         PORT_SetBidirection( &rx, 0U ) != PORT_RESULT_OK ||
-         PORT_SetFunction( &tx, RLIN3_PORT_FUNCTION ) != PORT_RESULT_OK ||
-         PORT_SetFunction( &rx, RLIN3_PORT_FUNCTION ) != PORT_RESULT_OK ||
-         PORT_SetDirection( &tx, PORT_OUTPUT ) != PORT_RESULT_OK ||
-         PORT_SetDirection( &rx, PORT_INPUT ) != PORT_RESULT_OK ||
-         PORT_SetInputBuffer( &rx, 1U ) != PORT_RESULT_OK ||
-         PORT_SetMode( &tx, PORT_MODE_PERIPHERAL ) != PORT_RESULT_OK ||
-         PORT_SetMode( &rx, PORT_MODE_PERIPHERAL ) != PORT_RESULT_OK )
+    if ( ( PORT_SetMode( &tx, PORT_MODE_GPIO ) != PORT_RESULT_OK )
+         || ( PORT_SetMode( &rx, PORT_MODE_GPIO ) != PORT_RESULT_OK )
+         || ( PORT_SetPeripheralInput( &tx, 0U ) != PORT_RESULT_OK )
+         || ( PORT_SetPeripheralInput( &rx, 0U ) != PORT_RESULT_OK )
+         || ( PORT_SetBidirection( &tx, 0U ) != PORT_RESULT_OK )
+         || ( PORT_SetBidirection( &rx, 0U ) != PORT_RESULT_OK )
+         || ( PORT_SetFunction( &tx, RLIN3_PORT_FUNCTION ) != PORT_RESULT_OK )
+         || ( PORT_SetFunction( &rx, RLIN3_PORT_FUNCTION ) != PORT_RESULT_OK )
+         || ( PORT_SetDirection( &tx, PORT_OUTPUT ) != PORT_RESULT_OK )
+         || ( PORT_SetDirection( &rx, PORT_INPUT ) != PORT_RESULT_OK )
+         || ( PORT_SetInputBuffer( &rx, 1U ) != PORT_RESULT_OK )
+         || ( PORT_SetMode( &tx, PORT_MODE_PERIPHERAL ) != PORT_RESULT_OK )
+         || ( PORT_SetMode( &rx, PORT_MODE_PERIPHERAL ) != PORT_RESULT_OK ) )
     {
         return PORT_RESULT_ERROR;
     }
@@ -310,21 +312,27 @@ uint32 RLIN3_PrepareDeepstop( RLIN3 *this )
 {
     PORT tx;
     PORT rx;
+    uint32 result = VDI_OK;
 
+    MutexLock( &serialMutex );
     if ( this->stopped == 0U )
     {
-        return RLIN3_CheckResult( VDI_INVALID );
+        result = VDI_INVALID;
     }
-    PORT_Constructor( &tx, RLIN3_PORT, RLIN3_PIN_TX, PORT_OUTPUT );
-    PORT_Constructor( &rx, RLIN3_PORT, RLIN3_PIN_RX, PORT_INPUT );
-    if ( PORT_Write( &tx, PORT_LEVEL_HIGH ) != PORT_RESULT_OK ||
-         PORT_SetMode( &tx, PORT_MODE_GPIO ) != PORT_RESULT_OK ||
-         PORT_SetDirection( &rx, PORT_INPUT ) != PORT_RESULT_OK ||
-         PORT_SetMode( &rx, PORT_MODE_GPIO ) != PORT_RESULT_OK )
+    else
     {
-        return RLIN3_CheckResult( VDI_INVALID );
+        PORT_Constructor( &tx, RLIN3_PORT, RLIN3_PIN_TX, PORT_OUTPUT );
+        PORT_Constructor( &rx, RLIN3_PORT, RLIN3_PIN_RX, PORT_INPUT );
+        if ( ( PORT_Write( &tx, PORT_LEVEL_HIGH ) != PORT_RESULT_OK )
+             || ( PORT_SetMode( &tx, PORT_MODE_GPIO ) != PORT_RESULT_OK )
+             || ( PORT_SetDirection( &rx, PORT_INPUT ) != PORT_RESULT_OK )
+             || ( PORT_SetMode( &rx, PORT_MODE_PERIPHERAL ) != PORT_RESULT_OK ) )
+        {
+            result = VDI_INVALID;
+        }
     }
-    return VDI_OK;
+    MutexUnlock( &serialMutex );
+    return RLIN3_CheckResult( result );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -362,14 +370,14 @@ static uint32 RLIN3_Initialize( RLIN3 * this )
     }
 
     receiveDevice = this;
-    if ( ICU_SetCallback( RLIN3_TX_CHANNEL, RLIN3_TransmitInterrupt, this ) != ICU_RESULT_OK ||
-         ICU_SetCallback( RLIN3_RX_CHANNEL, RLIN3_ReceiveInterrupt, this ) != ICU_RESULT_OK ||
-         ICU_SetCallback( RLIN3_STATUS_CHANNEL, RLIN3_StatusInterrupt, this ) != ICU_RESULT_OK ||
-         ICU_ClrRF( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK ||
-         ICU_ClrRF( RLIN3_RX_CHANNEL ) != ICU_RESULT_OK ||
-         ICU_ClrRF( RLIN3_STATUS_CHANNEL ) != ICU_RESULT_OK ||
-         ICU_Disable( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK ||
-         ICU_Enable( RLIN3_RX_CHANNEL ) != ICU_RESULT_OK )
+    if ( ( ICU_SetCallback( RLIN3_TX_CHANNEL, RLIN3_TransmitInterrupt, this ) != ICU_RESULT_OK )
+         || ( ICU_SetCallback( RLIN3_RX_CHANNEL, RLIN3_ReceiveInterrupt, this ) != ICU_RESULT_OK )
+         || ( ICU_SetCallback( RLIN3_STATUS_CHANNEL, RLIN3_StatusInterrupt, this ) != ICU_RESULT_OK )
+         || ( ICU_ClrRF( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK )
+         || ( ICU_ClrRF( RLIN3_RX_CHANNEL ) != ICU_RESULT_OK )
+         || ( ICU_ClrRF( RLIN3_STATUS_CHANNEL ) != ICU_RESULT_OK )
+         || ( ICU_Disable( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK )
+         || ( ICU_Enable( RLIN3_RX_CHANNEL ) != ICU_RESULT_OK ) )
     {
         return VDI_INVALID;
     }
@@ -377,7 +385,7 @@ static uint32 RLIN3_Initialize( RLIN3 * this )
     {
         if ( ICU_Disable( RLIN3_RX_CHANNEL ) != ICU_RESULT_OK )
         {
-            KernelFail( );
+            Kernel_Fail( );
         }
         return VDI_INVALID;
     }
@@ -388,130 +396,108 @@ static uint32 RLIN3_Initialize( RLIN3 * this )
 /*-------------------------------------------------------------------------------------------------
     RLIN3_Stop
 -------------------------------------------------------------------------------------------------*/
-uint32 RLIN3_Stop( RLIN3 * this )
+void    RLIN3_Stop( RLIN3 * this )
 {
-    uint32 psw;
     uint32 result = VDI_OK;
     uint32 count;
 
-    if ( Kernel_IsThreadContext( ) == 0U )
+    MutexLock( &serialMutex );
+    for ( count = 0UL ; count < RLIN3_TIMEOUT_LOOP ; count ++ )
     {
-        return RLIN3_CheckResult( VDI_INVALID );
+        if ( ( * RLIN3_Reg8( this, RLIN3_REG_LST ) & RLIN3_LST_UTS ) == 0U )
+        {
+            break;
+        }
     }
-    if ( MutexLock( & serialMutex ) != KERNEL_OK )
+
+    if ( count == RLIN3_TIMEOUT_LOOP )
     {
-        return RLIN3_CheckResult( VDI_INVALID );
-    }
-    if ( this->initialized == 0U || this != receiveDevice || this->stopped != 0U )
-    {
-        result = VDI_INVALID;
+        result = VDI_TIMEOUT;
     }
     else
     {
-        for ( count = 0UL; count < RLIN3_TIMEOUT_LOOP; count ++ )
-        {
-            if ( ( * RLIN3_Reg8( this, RLIN3_REG_LST ) & RLIN3_LST_UTS ) == 0U )
-            {
-                break;
-            }
-        }
-        if ( count == RLIN3_TIMEOUT_LOOP )
-        {
-            result = VDI_TIMEOUT;
-        }
-        else
-        {
-            psw = Kernel_ArchLock( );
-            if ( ICU_Disable( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK ||
-                 ICU_Disable( RLIN3_RX_CHANNEL ) != ICU_RESULT_OK ||
-                 ICU_Disable( RLIN3_STATUS_CHANNEL ) != ICU_RESULT_OK )
-            {
-                result = VDI_INVALID;
-            }
-            else
-            {
-                * RLIN3_Reg8( this, RLIN3_REG_LCUC ) = 0U;
-                result = RLIN3_WaitForMode( this, 1U );
-                if ( result == VDI_OK &&
-                     ( ICU_ClrRF( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK ||
-                       ICU_ClrRF( RLIN3_RX_CHANNEL ) != ICU_RESULT_OK ||
-                       ICU_ClrRF( RLIN3_STATUS_CHANNEL ) != ICU_RESULT_OK ) )
-                {
-                    result = VDI_INVALID;
-                }
-                if ( result == VDI_OK )
-                {
-                    this->rxStopDiscardTo = this->rxWrite;
-                    this->rxRead = this->rxWrite;
-                    this->rxStopGeneration ++;
-                    this->rxDropping = 1U;
-                    this->rxLastCR = 0U;
-                    this->rxResyncAfterStop = 1U;
-                    this->stopped = 1U;
-                }
-            }
-            Kernel_ArchUnlock( psw );
-        }
-    }
-    if ( MutexUnlock( & serialMutex ) != KERNEL_OK )
-    {
-        return RLIN3_CheckResult( VDI_INVALID );
-    }
-    return RLIN3_CheckResult( result );
-}
-
-/*-------------------------------------------------------------------------------------------------
-    RLIN3_Resume
--------------------------------------------------------------------------------------------------*/
-uint32 RLIN3_Resume( RLIN3 * this )
-{
-    uint32 psw;
-    uint32 result = VDI_OK;
-
-    if ( Kernel_IsThreadContext( ) == 0U )
-    {
-        return RLIN3_CheckResult( VDI_INVALID );
-    }
-    if ( MutexLock( & serialMutex ) != KERNEL_OK )
-    {
-        return RLIN3_CheckResult( VDI_INVALID );
-    }
-    psw = Kernel_ArchLock( );
-    if ( this->initialized == 0U || this != receiveDevice || this->stopped == 0U )
-    {
-        result = VDI_INVALID;
-    }
-    else
-    {
-        * RLIN3_Reg8( this, RLIN3_REG_LCUC ) = 1U;
-        result = RLIN3_WaitForMode( this, 0U );
-        if ( result == VDI_OK && RLIN3_SetupPins( ) != PORT_RESULT_OK )
+        Kernel_DI( );
+        if ( ( ICU_Disable( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK )
+             || ( ICU_Disable( RLIN3_RX_CHANNEL ) != ICU_RESULT_OK )
+             || ( ICU_Disable( RLIN3_STATUS_CHANNEL ) != ICU_RESULT_OK ) )
         {
             result = VDI_INVALID;
         }
+        else
+        {
+            /* Gate the receiver while its IRQs are masked and mode changes. */
+            this->stopped = 1U;
+        }
+        Kernel_EI( );
         if ( result == VDI_OK )
         {
-            if ( ICU_ClrRF( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK ||
-                 ICU_ClrRF( RLIN3_RX_CHANNEL ) != ICU_RESULT_OK ||
-                 ICU_ClrRF( RLIN3_STATUS_CHANNEL ) != ICU_RESULT_OK ||
-                 ICU_Enable( RLIN3_RX_CHANNEL ) != ICU_RESULT_OK ||
-                 ICU_Enable( RLIN3_STATUS_CHANNEL ) != ICU_RESULT_OK )
+            * RLIN3_Reg8( this, RLIN3_REG_LCUC ) = 0U;
+            result = RLIN3_WaitForMode( this, 1U );
+            Kernel_DI( );
+            if ( ( result == VDI_OK )
+                 && ( ( ICU_ClrRF( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK )
+                     || ( ICU_ClrRF( RLIN3_RX_CHANNEL ) != ICU_RESULT_OK )
+                     || ( ICU_ClrRF( RLIN3_STATUS_CHANNEL ) != ICU_RESULT_OK ) ) )
             {
                 result = VDI_INVALID;
+            }
+            if ( result == VDI_OK )
+            {
+                this->rxStopDiscardTo = this->rxWrite;
+                this->rxRead = this->rxWrite;
+                this->rxStopGeneration ++;
+                this->rxDropping = 1U;
+                this->rxLastCR = 0U;
+                this->rxResyncAfterStop = 1U;
             }
             else
             {
                 this->stopped = 0U;
-                * RLIN3_Reg8( this, RLIN3_REG_LUOER ) = RLIN3_LUOER_TX_ENABLE | RLIN3_LUOER_RX_ENABLE;
             }
+            Kernel_EI( );
         }
     }
-    Kernel_ArchUnlock( psw );
-    if ( MutexUnlock( & serialMutex ) != KERNEL_OK )
+
+    MutexUnlock( &serialMutex );
+    RLIN3_CheckResult( result );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    RLIN3_Wakeup
+-------------------------------------------------------------------------------------------------*/
+void    RLIN3_Wakeup( RLIN3 * this )
+{
+    uint32 result = VDI_OK;
+
+    MutexLock( &serialMutex );
+
+    * RLIN3_Reg8( this, RLIN3_REG_LCUC ) = 1U;
+    result = RLIN3_WaitForMode( this, 0U );
+    if ( ( result == VDI_OK )
+         && ( RLIN3_SetupPins( ) != PORT_RESULT_OK ) )
     {
-        return RLIN3_CheckResult( VDI_INVALID );
+        result = VDI_INVALID;
     }
-    return RLIN3_CheckResult( result );
+    if ( result == VDI_OK )
+    {
+        Kernel_DI( );
+        if ( ( ICU_ClrRF( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK )
+             || ( ICU_ClrRF( RLIN3_RX_CHANNEL ) != ICU_RESULT_OK )
+             || ( ICU_ClrRF( RLIN3_STATUS_CHANNEL ) != ICU_RESULT_OK )
+             || ( ICU_Enable( RLIN3_RX_CHANNEL ) != ICU_RESULT_OK )
+             || ( ICU_Enable( RLIN3_STATUS_CHANNEL ) != ICU_RESULT_OK ) )
+        {
+            result = VDI_INVALID;
+        }
+        else
+        {
+            this->stopped = 0U;
+            * RLIN3_Reg8( this, RLIN3_REG_LUOER ) = RLIN3_LUOER_TX_ENABLE | RLIN3_LUOER_RX_ENABLE;
+        }
+        Kernel_EI( );
+    }
+
+    MutexUnlock( &serialMutex );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -524,7 +510,6 @@ static uint32 RLIN3_TransmitUnlocked( VDI * this, const char * text )
     uint32 count;
     uint32 timeoutTicks;
     uint32 waitResult;
-    uint32 psw;
 
     if ( this->context == NULL )
     {
@@ -532,7 +517,7 @@ static uint32 RLIN3_TransmitUnlocked( VDI * this, const char * text )
     }
 
     device = ( RLIN3 * )this->context;
-    if ( device->initialized == 0U || device->stopped != 0U )
+    if ( device->stopped != 0U )
     {
         return RLIN3_CheckResult( VDI_NOT_INITIALIZED );
     }
@@ -550,7 +535,7 @@ static uint32 RLIN3_TransmitUnlocked( VDI * this, const char * text )
         return VDI_OK;
     }
 
-    for ( count = 0UL; count < RLIN3_TIMEOUT_LOOP; count ++ )
+    for ( count = 0UL ; count < RLIN3_TIMEOUT_LOOP ; count ++ )
     {
         if ( ( * RLIN3_Reg8( device, RLIN3_REG_LST ) & RLIN3_LST_UTS ) == 0U )
         {
@@ -567,20 +552,20 @@ static uint32 RLIN3_TransmitUnlocked( VDI * this, const char * text )
         return RLIN3_CheckResult( VDI_INVALID );
     }
 
-    psw = Kernel_ArchLock( );
+    Kernel_DI( );
     device->txText = text;
     device->txActive = 1U;
     transmitDevice = device;
-    if ( ICU_ClrRF( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK ||
-         ICU_Enable( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK )
+    if ( ( ICU_ClrRF( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK )
+         || ( ICU_Enable( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK ) )
     {
         device->txActive = 0U;
         device->txText = NULL;
-        Kernel_ArchUnlock( psw );
+        Kernel_EI( );
         return RLIN3_CheckResult( VDI_INVALID );
     }
     RLIN3_StartTransmitByte( device );
-    Kernel_ArchUnlock( psw );
+    Kernel_EI( );
 
     if ( length > 0x7FFFFFFFUL / RLIN3_TX_TIMEOUT_TICKS_PER_BYTE )
     {
@@ -596,17 +581,17 @@ static uint32 RLIN3_TransmitUnlocked( VDI * this, const char * text )
         return VDI_OK;
     }
 
-    psw = Kernel_ArchLock( );
+    Kernel_DI( );
     if ( device->txActive == 0U )
     {
-        Kernel_ArchUnlock( psw );
+        Kernel_EI( );
         return VDI_OK;
     }
     device->txActive = 0U;
     device->txText = NULL;
-    Kernel_ArchUnlock( psw );
-    if ( ICU_Disable( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK ||
-         ICU_ClrRF( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK )
+    Kernel_EI( );
+    if ( ( ICU_Disable( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK )
+         || ( ICU_ClrRF( RLIN3_TX_CHANNEL ) != ICU_RESULT_OK ) )
     {
         return RLIN3_CheckResult( VDI_INVALID );
     }
@@ -620,15 +605,9 @@ static uint32 RLIN3_Transmit( VDI * this, const char * text )
 {
     uint32 result;
 
-    if ( MutexLock( & serialMutex ) != KERNEL_OK )
-    {
-        return RLIN3_CheckResult( VDI_INVALID );
-    }
+    MutexLock( &serialMutex );
     result = RLIN3_TransmitUnlocked( this, text );
-    if ( MutexUnlock( & serialMutex ) != KERNEL_OK )
-    {
-        return RLIN3_CheckResult( VDI_INVALID );
-    }
+    MutexUnlock( &serialMutex );
     return RLIN3_CheckResult( result );
 }
 
@@ -642,30 +621,22 @@ static uint32 RLIN3_Receive( VDI *this, char *text, uint32 size )
     uint32  result      = VDI_OK;
     uint8   pendingCR   = 0U;
     uint32  errorGeneration;
-    uint32  psw;
 
-    if ( this->context == NULL || size == 0U )
+    if ( ( this->context == NULL )
+         || ( size == 0U ) )
     {
         return RLIN3_CheckResult( VDI_INVALID );
     }
 
     device = ( RLIN3 * )this->context;
-    if ( device->initialized == 0U )
-    {
-        return RLIN3_CheckResult( VDI_NOT_INITIALIZED );
-    }
-
-    if ( MutexLock( & receiveMutex ) != KERNEL_OK )
-    {
-        return RLIN3_CheckResult( VDI_INVALID );
-    }
+    MutexLock( &receiveMutex );
     errorGeneration = device->rxHandledErrorGeneration;
     text[ 0 ] = '\0';
     for ( ; ; )
     {
         uint8 byte = 0U;
 
-        psw = Kernel_ArchLock( );
+        Kernel_DI( );
         if ( device->rxHandledStopGeneration != device->rxStopGeneration )
         {
             device->rxHandledStopGeneration = device->rxStopGeneration;
@@ -681,12 +652,13 @@ static uint32 RLIN3_Receive( VDI *this, char *text, uint32 size )
             device->rxRead = device->rxDiscardTo;
             text[ 0 ] = '\0';
             result = VDI_RECEIVE_ERROR;
-            Kernel_ArchUnlock( psw );
+            Kernel_EI( );
             break;
         }
-        if ( device->rxRead == device->rxWrite || device->stopped != 0U )
+        if ( ( device->rxRead == device->rxWrite )
+             || ( device->stopped != 0U ) )
         {
-            Kernel_ArchUnlock( psw );
+            Kernel_EI( );
             if ( Kernel_EventWait( & device->rxEvent, KERNEL_EVENT_WAIT_FOREVER ) != KERNEL_OK )
             {
                 text[ 0 ] = '\0';
@@ -698,15 +670,15 @@ static uint32 RLIN3_Receive( VDI *this, char *text, uint32 size )
 
         byte = device->rxBuffer[ device->rxRead ];
         device->rxRead = ( uint16 )( ( device->rxRead + 1U ) % RLIN3_RX_BUFFER_SIZE );
-        Kernel_ArchUnlock( psw );
+        Kernel_EI( );
         if ( pendingCR != 0U )
         {
             if ( byte == '\n' )
             {
-                psw = Kernel_ArchLock( );
+                Kernel_DI( );
                 if ( device->rxHandledStopGeneration != device->rxStopGeneration )
                 {
-                    Kernel_ArchUnlock( psw );
+                    Kernel_EI( );
                     continue;
                 }
                 if ( device->rxErrorGeneration != errorGeneration )
@@ -721,7 +693,7 @@ static uint32 RLIN3_Receive( VDI *this, char *text, uint32 size )
                 {
                     text[ length ] = '\0';
                 }
-                Kernel_ArchUnlock( psw );
+                Kernel_EI( );
                 break;
             }
             if ( length < size - 1U )
@@ -730,15 +702,13 @@ static uint32 RLIN3_Receive( VDI *this, char *text, uint32 size )
             }
         }
         pendingCR = ( uint8 )( byte == '\r' );
-        if ( pendingCR == 0U && length < size - 1U )
+        if ( ( pendingCR == 0U )
+             && ( length < size - 1U ) )
         {
             text[ length ++ ] = ( char )byte;
         }
     }
-    if ( MutexUnlock( & receiveMutex ) != KERNEL_OK )
-    {
-        return RLIN3_CheckResult( VDI_INVALID );
-    }
+    MutexUnlock( &receiveMutex );
 
     return RLIN3_CheckResult( result );
 }
@@ -748,8 +718,6 @@ static uint32 RLIN3_Receive( VDI *this, char *text, uint32 size )
 -------------------------------------------------------------------------------------------------*/
 void RLIN3_Constructor( RLIN3 * this, uint8 unit )
 {
-    uint32 result;
-
     this->vdi.Transmit  = RLIN3_Transmit;
     this->vdi.Receive   = RLIN3_Receive;
     this->vdi.context   = this;
@@ -758,7 +726,6 @@ void RLIN3_Constructor( RLIN3 * this, uint8 unit )
     Kernel_EventInit( & this->txEvent );
     this->registers     = ( volatile uint8 * )( uintptr )RLIN3_BASE_ADDRESS;
     this->unit          = unit;
-    this->initialized   = 0U;
     this->stopped       = 0U;
     this->rxRead        = 0U;
     this->rxWrite       = 0U;
@@ -776,17 +743,12 @@ void RLIN3_Constructor( RLIN3 * this, uint8 unit )
 
     if ( unit != UNIT0 )
     {
-        KernelFail( );
+        Kernel_Fail( );
         return;
     }
 
-    result = RLIN3_Initialize( this );
-    if ( result == VDI_OK )
+    if ( RLIN3_Initialize( this ) != VDI_OK )
     {
-        this->initialized = 1U;
-    }
-    else
-    {
-        KernelFail( );
+        Kernel_Fail( );
     }
 }

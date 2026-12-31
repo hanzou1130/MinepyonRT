@@ -160,6 +160,8 @@ void    CGC_SetHSIntOSC     ( void );
 void    CGC_SetMainOSC      ( void );
 void    CGC_MainOSC_Start   ( void );
 void    CGC_Constructor     ( void );
+/* Call with interrupts disabled and ADCA0 idle. Returns 0 on clock failure. */
+uint8   CGC_ConfigureADCClock( void );
 uint8   CGC_PrepareDeepstop ( void );
 uint8   CGC_CancelDeepstop  ( void );
 
