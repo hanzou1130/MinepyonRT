@@ -7,7 +7,7 @@
 #include "ThreadADC.h"
 #include "Kernel.h"
 #include "Kernel_Internal.h"
-#include "LCD2004.h"
+#include "LCD.h"
 #include "LED.h"
 #include "MCAL.h"
 #include "OSTM.h"
@@ -48,7 +48,7 @@ static uint32 yieldFrame;
 static RLIN3 serial;
 static RIIC riic;
 static Debug configuredDebug;
-static LCD2004 configuredLcd;
+static LCD configuredLcd;
 static uint8 configurationStep;
 static uint8 startupConfigure;
 static uint32 startupLabels;
@@ -59,14 +59,6 @@ static void TestThread( void );
     TestTransmit
 -------------------------------------------------------------------------------------------------*/
 static void TestTransmit( const char *text )
-{
-    assert( text == NULL );
-}
-
-/*-------------------------------------------------------------------------------------------------
-    TestReceive
--------------------------------------------------------------------------------------------------*/
-static void TestReceive( const char *text )
 {
     assert( text == NULL );
 }
@@ -91,10 +83,10 @@ void Debug_Constructor( Debug *device, VDI *vdi )
 /*-------------------------------------------------------------------------------------------------
     Kernel_DebugConfigure
 -------------------------------------------------------------------------------------------------*/
-void Kernel_DebugConfigure( Debug *device, Debug_ReceiveHandler receive )
+void Kernel_DebugConfigure( Debug * device )
 {
     assert( device == &configuredDebug && device->device == &serial.vdi );
-    assert( receive == TestReceive && configurationStep++ == 2U );
+    assert( configurationStep++ == 2U );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -108,7 +100,7 @@ void RIIC_Constructor( RIIC *device, uint8 unit )
 /*-------------------------------------------------------------------------------------------------
     LCD_Constructor
 -------------------------------------------------------------------------------------------------*/
-void LCD_Constructor( LCD2004 *device, RIIC *bus, uint8 address )
+void LCD_Constructor( LCD *device, RIIC *bus, uint8 address )
 {
     assert( device == &configuredLcd && bus == &riic && address == LCD_ADDRESS );
     assert( configurationStep++ == 4U );
@@ -118,7 +110,7 @@ void LCD_Constructor( LCD2004 *device, RIIC *bus, uint8 address )
 /*-------------------------------------------------------------------------------------------------
     ThreadA_Configure
 -------------------------------------------------------------------------------------------------*/
-void ThreadA_Configure( void ( *transmit )( const char *text ), LCD2004 *device )
+void ThreadA_Configure( void ( *transmit )( const char *text ), LCD *device )
 {
     assert( transmit == TestTransmit && device == &configuredLcd && device->riic == &riic );
     assert( configurationStep++ == 7U );
@@ -127,7 +119,7 @@ void ThreadA_Configure( void ( *transmit )( const char *text ), LCD2004 *device 
 /*-------------------------------------------------------------------------------------------------
     ThreadADC_Configure
 -------------------------------------------------------------------------------------------------*/
-void ThreadADC_Configure( LCD2004 *device )
+void ThreadADC_Configure( LCD *device )
 {
     assert( device == &configuredLcd && device->riic == &riic );
     assert( configurationStep++ == 8U );
@@ -136,7 +128,7 @@ void ThreadADC_Configure( LCD2004 *device )
 /*-------------------------------------------------------------------------------------------------
     ThreadENC_Configure
 -------------------------------------------------------------------------------------------------*/
-void ThreadENC_Configure( LCD2004 *device )
+void ThreadENC_Configure( LCD *device )
 {
     assert( device == &configuredLcd && device->riic == &riic );
     assert( configurationStep++ == 9U );
@@ -145,7 +137,7 @@ void ThreadENC_Configure( LCD2004 *device )
 /*-------------------------------------------------------------------------------------------------
     ThreadINT_Configure
 -------------------------------------------------------------------------------------------------*/
-void ThreadINT_Configure( LCD2004 *device, void ( *deepstop )( void ) )
+void ThreadINT_Configure( LCD *device, void ( *deepstop )( void ) )
 {
     assert( device == &configuredLcd && deepstop == TestThread );
     assert( configurationStep++ == 10U );
@@ -156,22 +148,22 @@ void Debug_ConfigureApplication( void )
     if ( startupConfigure != 0U )
     {
         Kernel_Configure( &serial, &configuredDebug, &riic, &configuredLcd,
-                          TestTransmit, TestReceive, TestThread );
+                          TestTransmit, TestThread );
     }
 }
 
-LCD2004 *Debug_GetDisplay( void )
+LCD *Debug_GetDisplay( void )
 {
     return &configuredLcd;
 }
 
-uint32 LCD_Initialize( LCD2004 *device )
+uint32 LCD_Initialize( LCD *device )
 {
     assert( device == &configuredLcd && configurationStep++ == 6U );
     return RIIC_RESULT_OK;
 }
 
-uint32 LCD_Transmit( LCD2004 *device, uint8 row, const char *text )
+uint32 LCD_Transmit( LCD *device, uint8 row, const char *text )
 {
     assert( device == &configuredLcd && row == 0U );
     assert( strcmp( text, "MinepyonRT" ) == 0 && configurationStep == 10U );
@@ -419,7 +411,7 @@ int main( void )
     assert( kernelSerial == &serial && kernelLcdBus == &riic );
     assert( threadCount == 2U );
     assert( startupLabels == 0U );
-    assert( Kernel_CreateThread( TestThread, 0U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 0U, "TestThread" ) == KERNEL_OK );
     startFailure = 1U;
     exitOnStop = 1U;
     if ( setjmp( failJump ) == 0 )
@@ -478,9 +470,9 @@ int main( void )
     Kernel_Constructor( & constructorEvent );
     assert( kernelProfiler.total == 0U && kernelProfiler.samples[ 0 ] == 0U &&
             kernelProfiler.samples[ PROFILER_IDLE_INDEX ] == 0U );
-    assert( Kernel_CreateThread( TestThread, KERNEL_PRIORITY_LEVELS ) == KERNEL_INVALID );
-    assert( Kernel_CreateThread( TestThread, 0U ) == KERNEL_OK );
-    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, KERNEL_PRIORITY_LEVELS, "TestThread" ) == KERNEL_INVALID );
+    assert( Kernel_CreateThread( TestThread, 0U, "TestThread" ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U, "TestThread" ) == KERNEL_OK );
     assert( threads[ 0 ].state == THREAD_READY && threads[ 1 ].state == THREAD_READY );
     assert( Kernel_Start( ) == KERNEL_INVALID && ExeThread == & threads[ 0 ] );
     peripheralsStopped = 0U;

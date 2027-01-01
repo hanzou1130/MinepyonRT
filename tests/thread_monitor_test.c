@@ -10,6 +10,7 @@
 
 static jmp_buf monitorJump;
 static Profiler monitor;
+static TCB monitorThreads[ 3 ];
 static uint32 mockPsw;
 static uint8 threadContext = 1U;
 static uint8 initializeFailure;
@@ -194,32 +195,35 @@ static void TestRates( void )
 {
     static const char *mixed[ ] =
     {
-        "Thread00:  33.33%\r\n",
-        "Thread01:  33.33%\r\n",
-        "Thread02:   0.00%\r\n",
+        "Thread00 [ThreadA]:  33.33%\r\n",
+        "Thread01 [ThreadADC]:  33.33%\r\n",
+        "Thread02 [Profiler_Run]:   0.00%\r\n",
         "Idle:      33.33%\r\n",
         "CPU:       66.66%\r\n"
     };
     static const char *busy[ ] =
     {
-        "Thread00:   0.00%\r\n",
-        "Thread01:   0.00%\r\n",
-        "Thread02: 100.00%\r\n",
+        "Thread00 [ThreadA]:   0.00%\r\n",
+        "Thread01 [ThreadADC]:   0.00%\r\n",
+        "Thread02 [Profiler_Run]: 100.00%\r\n",
         "Idle:       0.00%\r\n",
         "CPU:      100.00%\r\n"
     };
     static const char *idle[ ] =
     {
-        "Thread00:   0.00%\r\n",
-        "Thread01:   0.00%\r\n",
-        "Thread02:   0.00%\r\n",
+        "Thread00 [ThreadA]:   0.00%\r\n",
+        "Thread01 [ThreadADC]:   0.00%\r\n",
+        "Thread02 [Profiler_Run]:   0.00%\r\n",
         "Idle:     100.00%\r\n",
         "CPU:        0.00%\r\n"
     };
     static const char *empty[ ] = { "ThreadMonitor: no samples\r\n" };
 
     Profiler_Constructor( &monitor );
-    assert( Profiler_Initialize( &monitor, 3U ) == KERNEL_OK );
+    monitorThreads[ 0 ].name = "ThreadA";
+    monitorThreads[ 1 ].name = "ThreadADC";
+    monitorThreads[ 2 ].name = "Profiler_Run";
+    assert( Profiler_Initialize( &monitor, monitorThreads, 3U ) == KERNEL_OK );
     Profiler_Configure( &monitor, Transmit );
     Profiler_Record( &monitor, 0U );
     Profiler_Record( &monitor, 1U );
@@ -256,12 +260,12 @@ static void TestLedLifecycle( void )
     initializeFailure = 1U;
     if ( setjmp( monitorJump ) == 0 )
     {
-        Profiler_Initialize( &monitor, 1U );
+        Profiler_Initialize( &monitor, monitorThreads, 1U );
         assert( 0 );
     }
     assert( monitor.timerActive == 0U );
     initializeFailure = 0U;
-    assert( Profiler_Initialize( &monitor, 1U ) == KERNEL_OK );
+    assert( Profiler_Initialize( &monitor, monitorThreads, 1U ) == KERNEL_OK );
     startFailure = 1U;
     if ( setjmp( monitorJump ) == 0 )
     {

@@ -7,7 +7,7 @@
 #include "Debug.h"
 #include "ThreadA.h"
 #include "ThreadADC.h"
-#include "LCD2004.h"
+#include "LCD.h"
 #include "MCAL.h"
 #include "Mutex.h"
 #include "LED.h"
@@ -35,18 +35,18 @@ void Debug_ConfigureApplication( void )
 {
 }
 
-LCD2004 *Debug_GetDisplay( void )
+LCD *Debug_GetDisplay( void )
 {
     return NULL;
 }
 
-uint32 LCD_Initialize( LCD2004 *device )
+uint32 LCD_Initialize( LCD *device )
 {
     ( void )device;
     return RIIC_RESULT_OK;
 }
 
-uint32 LCD_Transmit( LCD2004 *device, uint8 row, const char *text )
+uint32 LCD_Transmit( LCD *device, uint8 row, const char *text )
 {
     ( void )device;
     ( void )row;
@@ -95,7 +95,7 @@ void Debug_Constructor( Debug *device, VDI *vdi )
 /*-------------------------------------------------------------------------------------------------
     Kernel_DebugConfigure
 -------------------------------------------------------------------------------------------------*/
-void Kernel_DebugConfigure( Debug *device, Debug_ReceiveHandler receive )
+void Kernel_DebugConfigure( Debug *device )
 {
     assert( 0 );
 }
@@ -111,7 +111,7 @@ void RIIC_Constructor( RIIC *device, uint8 unit )
 /*-------------------------------------------------------------------------------------------------
     LCD_Constructor
 -------------------------------------------------------------------------------------------------*/
-void LCD_Constructor( LCD2004 *device, RIIC *bus, uint8 address )
+void LCD_Constructor( LCD *device, RIIC *bus, uint8 address )
 {
     assert( 0 );
 }
@@ -119,7 +119,7 @@ void LCD_Constructor( LCD2004 *device, RIIC *bus, uint8 address )
 /*-------------------------------------------------------------------------------------------------
     ThreadA_Configure
 -------------------------------------------------------------------------------------------------*/
-void ThreadA_Configure( void ( *transmit )( const char *text ), LCD2004 *device )
+void ThreadA_Configure( void ( *transmit )( const char *text ), LCD *device )
 {
     assert( 0 );
 }
@@ -127,7 +127,7 @@ void ThreadA_Configure( void ( *transmit )( const char *text ), LCD2004 *device 
 /*-------------------------------------------------------------------------------------------------
     ThreadADC_Configure
 -------------------------------------------------------------------------------------------------*/
-void ThreadADC_Configure( LCD2004 *device )
+void ThreadADC_Configure( LCD *device )
 {
     assert( 0 );
 }
@@ -135,7 +135,7 @@ void ThreadADC_Configure( LCD2004 *device )
 /*-------------------------------------------------------------------------------------------------
     ThreadENC_Configure
 -------------------------------------------------------------------------------------------------*/
-void ThreadENC_Configure( LCD2004 *device )
+void ThreadENC_Configure( LCD *device )
 {
     assert( 0 );
 }
@@ -143,7 +143,7 @@ void ThreadENC_Configure( LCD2004 *device )
 /*-------------------------------------------------------------------------------------------------
     ThreadINT_Configure
 -------------------------------------------------------------------------------------------------*/
-void ThreadINT_Configure( LCD2004 *device, void ( *deepstop )( void ) )
+void ThreadINT_Configure( LCD *device, void ( *deepstop )( void ) )
 {
     assert( 0 );
 }
@@ -257,9 +257,9 @@ int main( void )
     uint32 i;
 
     Kernel_Constructor( & constructorEvent );
-    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
-    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
-    assert( Kernel_CreateThread( TestThread, 0U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U, "TestThread" ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U, "TestThread" ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 0U, "TestThread" ) == KERNEL_OK );
     assert( KernelStart( ) == KERNEL_INVALID );
     assert( ExeThread == &threads[ 2 ] );
 
@@ -298,9 +298,9 @@ int main( void )
     assert( threads[ 0 ].state == THREAD_READY && threads[ 0 ].sliceRemaining == 3U );
 
     Kernel_Constructor( & constructorEvent );
-    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
-    assert( Kernel_CreateThread( TestThread, 1U ) == KERNEL_OK );
-    assert( Kernel_CreateThread( TestThread, 0U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U, "TestThread" ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 1U, "TestThread" ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 0U, "TestThread" ) == KERNEL_OK );
     assert( KernelStart( ) == KERNEL_INVALID );
     for ( i = 0U; i < 9U; i ++ )
     {
@@ -317,7 +317,7 @@ int main( void )
     Kernel_Constructor( & constructorEvent );
     taujStarts = 0U;
     taujStops = 0U;
-    assert( Kernel_CreateThread( TestThread, 0U ) == KERNEL_OK );
+    assert( Kernel_CreateThread( TestThread, 0U, "TestThread" ) == KERNEL_OK );
     assert( KernelStart( ) == KERNEL_INVALID );
     for ( i = 0U; i < 300U; i ++ )
     {

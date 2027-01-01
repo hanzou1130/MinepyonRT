@@ -6,7 +6,7 @@
 -------------------------------------------------------------------------------------------------*/
 #include "type.h"
 #include "Kernel.h"
-#include "LCD2004.h"
+#include "LCD.h"
 
 /*-------------------------------------------------------------------------------------------------
     object
@@ -19,7 +19,7 @@ extern Kernel_Event buttonEvent;
 -------------------------------------------------------------------------------------------------*/
 /* Configure valid dependencies before starting ThreadINT.
    The handler runs with LCD suspended; restore buses before returning. */
-void ThreadINT_Configure( LCD2004 *lcd, void ( *deepstop )( void ) );
+void ThreadINT_Configure( LCD *lcd, void ( *deepstop )( void ) );
 uint8 ThreadINT_PeripheralsStopped( void );
 void ThreadINT_EnterDeepstop( void );
 void ThreadINT( void );

@@ -15,7 +15,7 @@
 #include "type.h"
 #include "Kernel_Event.h"
 #include "Debug.h"
-#include "LCD2004.h"
+#include "LCD.h"
 #include "RIIC.h"
 #include "RLIN3.h"
 
@@ -54,11 +54,11 @@ enum
 void    Kernel_Constructor          ( Kernel_Event *event );
 void    Kernel_Destructor           ( void );
 void    Kernel_Configure( RLIN3 *serial, Debug *debug,
-                          RIIC *lcdBus, LCD2004 *lcd,
+                          RIIC *lcdBus, LCD *lcd,
                           void ( *transmit )( const char *text ),
-                          void ( *receive )( const char *text ), Thread deepstop );
+                          Thread deepstop );
 
-uint32  Kernel_CreateThread         ( Thread entry , uint8 priority );
+uint32  Kernel_CreateThread         ( Thread entry , uint8 priority , const char *name );
 uint32  Kernel_Start                ( void );
 uint32  Kernel_Wait                 ( uint32 ticks );
 void    Kernel_Deepstop             ( void );
@@ -66,8 +66,8 @@ void    Kernel_Wakeup               ( void );
 uint32  Kernel_GetTicks             ( void );
 uint8   Kernel_IsRunning            ( void );
 uint8   Kernel_IsThreadContext      ( void );
-void    Kernel_Fail                  ( void );
-void    Kernel_Abort                 ( void );
+void    Kernel_Fail                 ( void );
+void    Kernel_Abort                ( void );
 uint32  Kernel_DI                   ( void );
 void    Kernel_EI                   ( void );
 void    Kernel_EventInit            ( Kernel_Event *event );

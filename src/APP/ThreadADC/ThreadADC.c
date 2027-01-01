@@ -1,11 +1,10 @@
 /*-------------------------------------------------------------------------------------------------
     include
 -------------------------------------------------------------------------------------------------*/
-#include <stdio.h>
 #include "type.h"
 #include "ADC.h"
 #include "Kernel.h"
-#include "LCD2004.h"
+#include "LCD.h"
 #include "PORT.h"
 #include "ThreadADC.h"
 
@@ -25,7 +24,7 @@ static ADC threadAdc;
 static PORT threadAdcSupply;
 static Kernel_Event threadAdcEvent;
 static volatile uint16 threadAdcValue;
-static LCD2004 *threadAdcDisplay;
+static LCD *threadAdcDisplay;
 
 /*-------------------------------------------------------------------------------------------------
     ThreadADC_Complete
@@ -72,7 +71,7 @@ static void ThreadADC_Measure( void )
 /*-------------------------------------------------------------------------------------------------
     ThreadADC_Configure
 -------------------------------------------------------------------------------------------------*/
-void ThreadADC_Configure( LCD2004 *lcd )
+void ThreadADC_Configure( LCD *lcd )
 {
     threadAdcDisplay = lcd;
 }
@@ -82,8 +81,6 @@ void ThreadADC_Configure( LCD2004 *lcd )
 -------------------------------------------------------------------------------------------------*/
 void ThreadADC( void )
 {
-    char message[ 20 ];
-
     Kernel_EventInit    ( &threadAdcEvent );
     PORT_Constructor    ( &threadAdcSupply , THREAD_ADC_SUPPLY_PORT , THREAD_ADC_SUPPLY_PIN , PORT_OUTPUT );
     PORT_Write          ( &threadAdcSupply , PORT_LEVEL_HIGH );
@@ -92,9 +89,8 @@ void ThreadADC( void )
 
     for ( ; ; )
     {
-        LCD_Suspend( threadAdcDisplay, ThreadADC_Measure );
-        sprintf( message, "ADC: %03d", threadAdcValue );
-        LCD_WriteStringAt( threadAdcDisplay , 2U , 0U , message );
+        ThreadADC_Measure( );
+        LCD_Cprintf( threadAdcDisplay, 2U, 0U, "ADC: %03d", threadAdcValue );
         Kernel_Wait( THREAD_ADC_INTERVAL_TICKS );
     }
 }

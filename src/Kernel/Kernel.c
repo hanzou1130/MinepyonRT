@@ -17,7 +17,7 @@
 #include    "Kernel.h"
 #include    "Kernel_Internal.h"
 #include    "Debug.h"
-#include    "LCD2004.h"
+#include    "LCD.h"
 #include    "ThreadA.h"
 #include    "ThreadADC.h"
 #include    "ThreadINT.h"
@@ -51,12 +51,12 @@ typedef struct
     Object
 -------------------------------------------------------------------------------------------------*/
 static TCB              threads [ KERNEL_MAX_THREADS ];
-static TCB              idleThread;
+TCB                     idleThread;
 static TCB              bootThread;
 static ThreadQueue      RdyQueue[ KERNEL_PRIORITY_LEVELS ];
 static uint64           stacks  [ KERNEL_MAX_THREADS + 1U ][ STACK_SIZE ];
 static uint8            threadCount;
-static TCB *volatile ExeThread;
+TCB *volatile ExeThread;
 static volatile uint8   running;
 static volatile uint32  tickCount;
 static Profiler     kernelProfiler;
@@ -67,22 +67,6 @@ static RIIC *kernelLcdBus;
     Kernel_API
 -------------------------------------------------------------------------------------------------*/
 static void     Kernel_RemoveExeThread( void );
-
-/*-------------------------------------------------------------------------------------------------
-    Kernel_InternalExeThread
--------------------------------------------------------------------------------------------------*/
-TCB *Kernel_InternalExeThread( void )
-{
-    return ExeThread;
-}
-
-/*-------------------------------------------------------------------------------------------------
-    Kernel_InternalIdleThread
--------------------------------------------------------------------------------------------------*/
-TCB *Kernel_InternalIdleThread( void )
-{
-    return &idleThread;
-}
 
 /*-------------------------------------------------------------------------------------------------
     Kernel_InternalBootThread
@@ -281,15 +265,14 @@ void Kernel_Destructor  ( void )
 /*-------------------------------------------------------------------------------------------------
     Kernel_Configure
 -------------------------------------------------------------------------------------------------*/
-void Kernel_Configure( RLIN3 *serial, Debug *debug, RIIC *lcdBus, LCD2004 *lcd,
-                       void ( *transmit )( const char *text ),
-                       void ( *receive )( const char *text ), Thread deepstop )
+void Kernel_Configure( RLIN3 *serial, Debug *debug, RIIC *lcdBus, LCD *lcd,
+                       void ( *transmit )( const char *text ), Thread deepstop )
 {
     kernelSerial = serial;
     kernelLcdBus = lcdBus;
     RLIN3_Constructor( serial, UNIT0 );
     Debug_Constructor( debug, &serial->vdi );
-    Kernel_DebugConfigure( debug, receive );
+    Kernel_DebugConfigure( debug );
     RIIC_Constructor( lcdBus, UNIT1 );
     LCD_Constructor( lcd, lcdBus, LCD_ADDRESS );
     MCAL_Wakeup( );
@@ -302,11 +285,11 @@ void Kernel_Configure( RLIN3 *serial, Debug *debug, RIIC *lcdBus, LCD2004 *lcd,
     ThreadENC_Configure( lcd );
     ThreadINT_Configure( lcd, deepstop );
     Profiler_Configure( &kernelProfiler, transmit );
-    if ( Kernel_CreateThread( Kernel_Debug, 1U ) != KERNEL_OK )
+    if ( Kernel_CreateThread( Kernel_Debug, 1U, "Kernel_Debug" ) != KERNEL_OK )
     {
         Kernel_Fail( );
     }
-    if ( Kernel_CreateThread( Profiler_Run, 1U ) != KERNEL_OK )
+    if ( Kernel_CreateThread( Profiler_Run, 1U, "Profiler_Run" ) != KERNEL_OK )
     {
         Kernel_Fail( );
     }
@@ -315,7 +298,7 @@ void Kernel_Configure( RLIN3 *serial, Debug *debug, RIIC *lcdBus, LCD2004 *lcd,
 /*-------------------------------------------------------------------------------------------------
     Kernel_CreateThread
 -------------------------------------------------------------------------------------------------*/
-uint32 Kernel_CreateThread( Thread entry, uint8 priority )
+uint32 Kernel_CreateThread( Thread entry, uint8 priority, const char *name )
 {
     TCB *thread;
 
@@ -330,6 +313,7 @@ uint32 Kernel_CreateThread( Thread entry, uint8 priority )
     }
     thread = &threads[ threadCount ];
     Kernel_SetupThread  ( thread , threadCount , entry , priority );
+    thread->name = name;
     Kernel_PushThread( thread );
     threadCount++;
 
@@ -383,15 +367,12 @@ uint32 Kernel_Start( void )
     {
         return KERNEL_INVALID;
     }
-    if ( LCD_Transmit( Debug_GetDisplay( ), 0U, "MinepyonRT" ) != RIIC_RESULT_OK )
-    {
-        Kernel_Fail( );
-        return KERNEL_INVALID;
-    }
+    LCD_Cprintf ( Debug_GetDisplay( ) , 0  , 0 , "MinepyonRT" );
+
     Kernel_DI( );
     //  IdleThread
     Kernel_SetupThread( &idleThread, threadCount, Kernel_Idle, IDLE_PRIORITY );
-    result = Profiler_Initialize( &kernelProfiler, threadCount );
+    result = Profiler_Initialize( &kernelProfiler, threads, threadCount );
     if ( result != KERNEL_OK )
     {
         Kernel_EI( );

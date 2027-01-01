@@ -14,7 +14,7 @@
 #include "ICU.h"
 #include "INTP.h"
 #include "Kernel.h"
-#include "LCD2004.h"
+#include "LCD.h"
 #include "PORT.h"
 #include "RIIC.h"
 #include "STBC.h"
@@ -34,14 +34,14 @@
 Kernel_Event buttonEvent;
 static INTP button;
 static PORT_Level previousButtonLevel = PORT_LEVEL_HIGH;
-static LCD2004 *buttonDisplay;
+static LCD *buttonDisplay;
 static void ( *buttonDeepstop )( void );
 static uint8 peripheralsStopped;
 
 /*-------------------------------------------------------------------------------------------------
     ThreadINT_Configure
 -------------------------------------------------------------------------------------------------*/
-void ThreadINT_Configure( LCD2004 *lcd, void ( *deepstop )( void ) )
+void ThreadINT_Configure( LCD *lcd, void ( *deepstop )( void ) )
 {
     buttonDisplay = lcd;
     buttonDeepstop = deepstop;

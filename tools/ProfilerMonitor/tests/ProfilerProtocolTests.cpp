@@ -23,14 +23,15 @@ int main()
     Check(!parser.PushLine("Thread01: 10.00%"), "Accepted partial thread list");
     Check(!parser.PushLine("Idle: 90.00%"), "Accepted partial idle");
     Check(!parser.PushLine("CPU: 10.00%"), "Accepted incomplete report");
-    parser.PushLine("Thread00:  33.33%\r");
+    parser.PushLine("Thread00 [ThreadA]:  33.33%\r");
     parser.PushLine("unrelated log");
-    parser.PushLine("Thread01:  33.33%");
-    parser.PushLine("Thread02:   0.00%");
+    parser.PushLine("Thread01 [ThreadADC]:  33.33%");
+    parser.PushLine("Thread02 [ThreadINT]:   0.00%");
     parser.PushLine("Idle:      33.33%");
     auto report = parser.PushLine("CPU:       66.66%");
-    Check(report && report->threads.size() == 3 && report->threads[1] == 3333
-        && report->idle == 3333 && report->cpu == 6666, "Valid report differs");
+    Check(report && report->threads.size() == 3 && report->threads[1].rate == 3333
+        && report->threads[1].name == "ThreadADC"
+        && report->idle == 3333 && report->cpu == 6666, "Valid named report differs");
     parser.PushLine("Thread00: 1.00%");
     parser.PushLine("Thread02: 2.00%");
     parser.PushLine("Idle: 97.00%");
@@ -57,7 +58,8 @@ int main()
     }
     parser.PushLine("Idle: 100.00%");
     report = parser.PushLine("CPU: 0.00%");
-    Check(report && report->threads.size() == 16 && report->idle == 10000, "16-thread report failed");
+    Check(report && report->threads.size() == 16 && report->threads[0].name == "Thread00"
+        && report->idle == 10000, "16-thread legacy report failed");
     parser.PushLine("Thread00: 0.00%");
     parser.PushLine("Idle: 100.00%");
     report = parser.PushLine("CPU: 0.00%");

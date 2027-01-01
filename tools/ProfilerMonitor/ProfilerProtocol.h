@@ -9,9 +9,15 @@
 
 namespace profiler
 {
+struct ThreadRate
+{
+    std::string name;
+    unsigned rate = 0;
+};
+
 struct Report
 {
-    std::vector<unsigned> threads;
+    std::vector<ThreadRate> threads;
     unsigned idle = 0;
     unsigned cpu = 0;
 };

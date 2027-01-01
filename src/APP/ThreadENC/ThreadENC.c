@@ -1,11 +1,10 @@
 /*-------------------------------------------------------------------------------------------------
     include
 -------------------------------------------------------------------------------------------------*/
-#include <stdio.h>
 #include "type.h"
 #include "ENC.h"
 #include "Kernel.h"
-#include "LCD2004.h"
+#include "LCD.h"
 #include "STBC.h"
 #include "ThreadENC.h"
 
@@ -34,7 +33,7 @@ typedef struct
 -------------------------------------------------------------------------------------------------*/
 extern volatile ThreadENC_RetentionState ThreadENC_Retention;
 static ENC threadEncoder;
-static LCD2004 *threadEncDisplay;
+static LCD *threadEncDisplay;
 
 /*-------------------------------------------------------------------------------------------------
     ThreadENC_RetentionChecksum
@@ -113,7 +112,7 @@ static void ThreadENC_SaveRetention( uint16 count, int32 displayCount, int32 cou
 /*-------------------------------------------------------------------------------------------------
     ThreadENC_Configure
 -------------------------------------------------------------------------------------------------*/
-void ThreadENC_Configure( LCD2004 *lcd )
+void ThreadENC_Configure( LCD *lcd )
 {
     threadEncDisplay = lcd;
 }
@@ -128,7 +127,6 @@ void ThreadENC( void )
     int32 countDifference;
     int32 countRemainder;
     int32 displayCount;
-    char message[ 20 ];
 
     previousCount = 0U;
     countRemainder = 0;
@@ -180,8 +178,8 @@ void ThreadENC( void )
         displayCount += countRemainder / ( int32 )THREAD_ENC_COUNTS_PER_NOTCH;
         countRemainder %= ( int32 )THREAD_ENC_COUNTS_PER_NOTCH;
         ThreadENC_SaveRetention( previousCount, displayCount, countRemainder );
-        sprintf( message, "ENC: %ld ", ( long )displayCount );
-        if ( LCD_WriteStringAt( threadEncDisplay, THREAD_ENC_LCD_ROW, 0U, message ) != RIIC_RESULT_OK )
+        if ( LCD_Cprintf( threadEncDisplay, THREAD_ENC_LCD_ROW, 0U,
+                          "ENC: %ld ", ( long )displayCount ) != RIIC_RESULT_OK )
         {
             ENC_Destructor( &threadEncoder );
             Kernel_Fail( );

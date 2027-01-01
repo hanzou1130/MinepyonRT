@@ -1,11 +1,13 @@
 #include <assert.h>
 #include <setjmp.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "type.h"
 #include "ENC.h"
 #include "Kernel.h"
-#include "LCD2004.h"
+#include "LCD.h"
 #include "ThreadENC.h"
 
 #include "../src/APP/ThreadENC/ThreadENC.c"
@@ -14,7 +16,7 @@ volatile ThreadENC_RetentionState ThreadENC_Retention;
 
 static jmp_buf threadJump;
 static ENC *observedEncoder;
-static LCD2004 display;
+static LCD display;
 static const uint16 firstEncoderCounts[ ] = { 1U, 2U, 4U, 8U, 7U, 4U, 0xFFFCU, 0xFFFFU, 0U, 4U };
 static const char *firstExpectedMessages[ ] = {
     "ENC: 0 ",
@@ -88,11 +90,17 @@ uint32 ENC_GetCount( ENC *encoder, uint16 *count )
     return ENC_RESULT_INVALID;
 }
 
-uint32 LCD_WriteStringAt( LCD2004 *lcd, uint8 row, uint8 column, const char *text )
+uint32 LCD_Cprintf( LCD *lcd, uint8 row, uint8 column, const char *format, ... )
 {
+    char formatted[ LCD_COLUMNS + 1U ];
+    va_list arguments;
+
+    va_start( arguments, format );
+    vsnprintf( formatted, sizeof( formatted ), format, arguments );
+    va_end( arguments );
     assert( lcd == &display && row == 3U && column == 0U );
     assert( countCalls <= activeSampleCount );
-    assert( strcmp( text, activeExpectedMessages[ countCalls - 1U ] ) == 0 );
+    assert( strcmp( formatted, activeExpectedMessages[ countCalls - 1U ] ) == 0 );
     return RIIC_RESULT_OK;
 }
 

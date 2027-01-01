@@ -59,6 +59,11 @@ std::optional<Report> Parser::PushLine(std::string_view line)
         return std::nullopt;
     }
     const auto label = line.substr(0, colon);
+    if (label == "ThreadMonitor")
+    {
+        Reset();
+        return std::nullopt;
+    }
     const bool isThread = label.substr(0, 6) == "Thread";
     if (!isThread && label != "Idle" && label != "CPU")
     {
@@ -72,7 +77,10 @@ std::optional<Report> Parser::PushLine(std::string_view line)
     }
     if (isThread)
     {
-        const auto digits = label.substr(6);
+        const auto threadLabel = label.substr(6);
+        const auto nameSeparator = threadLabel.find(" [");
+        const auto digits = nameSeparator == std::string_view::npos
+            ? threadLabel : threadLabel.substr(0, nameSeparator);
         unsigned index = 0;
         if (digits.size() < 2 || digits.size() > 3)
         {
@@ -88,6 +96,24 @@ std::optional<Report> Parser::PushLine(std::string_view line)
             }
             index = index * 10U + static_cast<unsigned>(digit - '0');
         }
+        std::string name(label);
+        if (nameSeparator != std::string_view::npos)
+        {
+            const auto namedSuffix = threadLabel.substr(nameSeparator);
+            if (namedSuffix.size() < 4 || namedSuffix[0] != ' '
+                || namedSuffix[1] != '[' || namedSuffix.back() != ']')
+            {
+                Reset();
+                return std::nullopt;
+            }
+            const auto nameLength = namedSuffix.size() - 3;
+            if (nameLength == 0)
+            {
+                Reset();
+                return std::nullopt;
+            }
+            name.assign(namedSuffix.substr(2, nameLength));
+        }
         if (index == 0)
         {
             Reset();
@@ -102,7 +128,7 @@ std::optional<Report> Parser::PushLine(std::string_view line)
             Reset();
             return std::nullopt;
         }
-        pending_.threads.push_back(rate);
+        pending_.threads.push_back({std::move(name), rate});
     }
     else if (label == "Idle")
     {

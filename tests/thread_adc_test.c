@@ -1,17 +1,19 @@
 #include <assert.h>
 #include <setjmp.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "ADC.h"
 #include "Kernel.h"
-#include "LCD2004.h"
+#include "LCD.h"
 #include "PORT.h"
 #include "RIIC.h"
 #include "ThreadADC.h"
 
 #include "../src/APP/ThreadADC/ThreadADC.c"
 
-static LCD2004 display;
+static LCD display;
 static jmp_buf exitThread;
 static ADC_Callback completion;
 static void *completionContext;
@@ -62,7 +64,7 @@ uint32 Kernel_EventSignalFromISR( Kernel_Event *event ) {
     Kernel_EventWait
 -------------------------------------------------------------------------------------------------*/
 uint32 Kernel_EventWait( Kernel_Event *event, uint32 timeout ) {
-    assert( displayLocked != 0U && timeout == THREAD_ADC_TIMEOUT_TICKS );
+    assert( displayLocked == 0U && timeout == THREAD_ADC_TIMEOUT_TICKS );
     if ( failStage == 3U ) {
         return KERNEL_TIMEOUT;
     }
@@ -128,7 +130,7 @@ uint32 PORT_SetDirection( PORT *port, uint8 direction ) {
     ADC_Constructor
 -------------------------------------------------------------------------------------------------*/
 void ADC_Constructor( ADC *adc, uint8 channel ) {
-    assert( adc == &threadAdc && channel == 4U && displayLocked != 0U );
+    assert( adc == &threadAdc && channel == 4U && displayLocked == 0U );
     assert( supplyStage == 4U && adcInitialized == 0U );
 }
 
@@ -136,7 +138,7 @@ void ADC_Constructor( ADC *adc, uint8 channel ) {
     ADC_Initialize
 -------------------------------------------------------------------------------------------------*/
 uint32 ADC_Initialize( ADC *adc, ADC_Callback callback, void *context ) {
-    assert( adc == &threadAdc && displayLocked != 0U && context == &threadAdcEvent );
+    assert( adc == &threadAdc && displayLocked == 0U && context == &threadAdcEvent );
     if ( failStage == 1U ) {
         return ADC_RESULT_CLOCK_ERROR;
     }
@@ -150,7 +152,7 @@ uint32 ADC_Initialize( ADC *adc, ADC_Callback callback, void *context ) {
     ADC_Start
 -------------------------------------------------------------------------------------------------*/
 uint32 ADC_Start( ADC *adc ) {
-    assert( adc == &threadAdc && adcInitialized != 0U && displayLocked != 0U );
+    assert( adc == &threadAdc && adcInitialized != 0U && displayLocked == 0U );
     if ( failStage == 2U ) {
         return ADC_RESULT_INTERRUPT_ERROR;
     }
@@ -167,7 +169,7 @@ uint32 ADC_Start( ADC *adc ) {
 -------------------------------------------------------------------------------------------------*/
 void ADC_Destructor( ADC *adc )
 {
-    assert( adc == &threadAdc && adcInitialized != 0U && displayLocked != 0U );
+    assert( adc == &threadAdc && adcInitialized != 0U && displayLocked == 0U );
     destructorCalls++;
     if ( failStage == 4U )
     {
@@ -181,7 +183,7 @@ void ADC_Destructor( ADC *adc )
 /*-------------------------------------------------------------------------------------------------
     LCD_Suspend
 -------------------------------------------------------------------------------------------------*/
-uint32 LCD_Suspend( LCD2004 *lcd, void ( *operation )( void ) ) {
+uint32 LCD_Suspend( LCD *lcd, void ( *operation )( void ) ) {
     assert( lcd == &display && displayLocked == 0U );
     displayLocked = 1U;
     operation( );
@@ -191,11 +193,17 @@ uint32 LCD_Suspend( LCD2004 *lcd, void ( *operation )( void ) ) {
 }
 
 /*-------------------------------------------------------------------------------------------------
-    LCD_WriteStringAt
+    LCD_Cprintf
 -------------------------------------------------------------------------------------------------*/
-uint32 LCD_WriteStringAt( LCD2004 *lcd, uint8 row, uint8 column, const char *text ) {
+uint32 LCD_Cprintf( LCD *lcd, uint8 row, uint8 column, const char *format, ... ) {
+    char formatted[ LCD_COLUMNS + 1U ];
+    va_list arguments;
+
+    va_start( arguments, format );
+    vsnprintf( formatted, sizeof( formatted ), format, arguments );
+    va_end( arguments );
     assert( lcd == &display && row == 2U && column == 0U && displayLocked == 0U );
-    assert( strcmp( text, expectedDisplay ) == 0 );
+    assert( strcmp( formatted, expectedDisplay ) == 0 );
     displays++;
     return RIIC_RESULT_OK;
 }

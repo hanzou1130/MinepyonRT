@@ -43,6 +43,7 @@ if(MINEPYONRT_BUILD_HOST_TESTS)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/MCAL/STBC"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/MCAL/TAUJ"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/VDI"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/VDI/LCD"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/VDI/LED"
         )
         if(TEST_NAME STREQUAL "flash_test")

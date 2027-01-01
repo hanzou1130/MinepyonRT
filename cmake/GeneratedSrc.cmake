@@ -38,5 +38,6 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     "${CMAKE_SOURCE_DIR}/src/MCAL/STBC"
     "${CMAKE_SOURCE_DIR}/src/MCAL/TAUJ"
     "${CMAKE_SOURCE_DIR}/src/VDI"
+    "${CMAKE_SOURCE_DIR}/src/VDI/LCD"
     "${CMAKE_SOURCE_DIR}/src/VDI/LED"
 )

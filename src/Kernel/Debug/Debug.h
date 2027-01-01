@@ -7,7 +7,7 @@
 #include "type.h"
 #include "VDI.h"
 
-struct LCD2004;
+struct LCD;
 struct RIIC;
 struct RLIN3;
 
@@ -19,14 +19,12 @@ typedef struct Debug
     VDI * device;
 } Debug;
 
-typedef void ( *Debug_ReceiveHandler )( const char *text );
-
 /*-------------------------------------------------------------------------------------------------
     Debug_API
 -------------------------------------------------------------------------------------------------*/
 /* Shared application objects; construct them before use. */
 Debug *Debug_GetInstance( void );
-struct LCD2004 *Debug_GetDisplay( void );
+struct LCD *Debug_GetDisplay( void );
 struct RLIN3 *Debug_GetSerial( void );
 struct RIIC *Debug_GetLcdBus( void );
 /* Called once by Kernel_Constructor to configure application objects. */
@@ -39,12 +37,8 @@ uint32  Debug_Transmit      ( Debug *this , const char *text );
 uint32  Debug_Receive       ( Debug *this , char *text , uint32 size );
 
 /* Configure the single debug thread before starting it; the Debug object and
-   its device must outlive the thread. Text is valid only during the handler call. */
-void    Kernel_DebugConfigure( Debug *debug , Debug_ReceiveHandler handler );
+   its device must outlive the thread. */
+void    Kernel_DebugConfigure( Debug *debug );
 void    Kernel_Debug         ( void );
-
-/* Configure before use; the LCD object must outlive the debug thread. */
-void    Debug_DisplayConfigure( struct LCD2004 *display );
-void    Debug_DisplayReceived ( const char *text );
 
 #endif

@@ -20,10 +20,10 @@
 -------------------------------------------------------------------------------------------------*/
 void    main( void )
 {
-    Kernel_CreateThread ( ThreadA   , 1U );
-    Kernel_CreateThread ( ThreadADC , 1U );
-    Kernel_CreateThread ( ThreadINT , 1U );
-    Kernel_CreateThread ( ThreadENC , 1U );
+    Kernel_CreateThread ( ThreadA   , 1U , "ThreadA" );
+    Kernel_CreateThread ( ThreadADC , 1U , "ThreadADC" );
+    Kernel_CreateThread ( ThreadINT , 1U , "ThreadINT" );
+    Kernel_CreateThread ( ThreadENC , 1U , "ThreadENC" );
 
     Kernel_Start        ( );
  }

@@ -12,7 +12,7 @@
 #include    "type.h"
 #include    "Debug.h"
 #include    "Kernel.h"
-#include    "LCD2004.h"
+#include    "LCD.h"
 #include    "RIIC.h"
 #include    "RLIN3.h"
 #include    "VDI.h"
@@ -21,9 +21,8 @@
     object
 -------------------------------------------------------------------------------------------------*/
 static Debug * debugDevice;
-static Debug_ReceiveHandler receiveHandler;
 static Debug usbDebug;
-static LCD2004 debugLcd;
+static LCD debugLcd;
 static RLIN3 usb;
 static RIIC lcdBus;
 
@@ -38,7 +37,7 @@ Debug *Debug_GetInstance( void )
 /*-------------------------------------------------------------------------------------------------
     Debug_GetDisplay
 -------------------------------------------------------------------------------------------------*/
-LCD2004 *Debug_GetDisplay( void )
+LCD *Debug_GetDisplay( void )
 {
     return &debugLcd;
 }
@@ -88,10 +87,9 @@ uint32 Debug_Receive( Debug * this, char * text, uint32 size )
 /*-------------------------------------------------------------------------------------------------
     Kernel_DebugConfigure
 -------------------------------------------------------------------------------------------------*/
-void Kernel_DebugConfigure( Debug * debug, Debug_ReceiveHandler handler )
+void Kernel_DebugConfigure( Debug * debug )
 {
     debugDevice = debug;
-    receiveHandler = handler;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -108,6 +106,6 @@ void Kernel_Debug( void )
             Kernel_Fail( );
             return;
         }
-        receiveHandler( message );
+        LCD_Cprintf( &debugLcd, 2U, 0U, "%-12.12s", message );
     }
 }

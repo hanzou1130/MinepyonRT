@@ -10,6 +10,8 @@
 #include "Mutex.h"
 #include "TAUJ.h"
 
+struct _TCB;
+
 /*-------------------------------------------------------------------------------------------------
     define
 -------------------------------------------------------------------------------------------------*/
@@ -25,6 +27,7 @@ typedef struct Profiler
     Mutex mutex;
     uint8 timerActive;
     uint8 threadCount;
+    const struct _TCB *threads;
     volatile uint32 samples[ KERNEL_MAX_THREADS + 1U ];
     volatile uint32 total;
     void ( *transmit )( const char *text );
@@ -40,7 +43,7 @@ void    Profiler_Destructor     ( Profiler *this );
    The transmitter must handle transmission failures. */
 void Profiler_Configure( Profiler *this, void ( *transmit )( const char *text ) );
 /* Kernel startup/shutdown only, with interrupts disabled. */
-uint32 Profiler_Initialize( Profiler *this, uint8 threadCount );
+uint32 Profiler_Initialize( Profiler *this, const struct _TCB *threads, uint8 threadCount );
 void    Profiler_Start      ( Profiler *this );
 void    Profiler_Stop       ( Profiler *this );
 void    Profiler_Wakeup     ( Profiler *this );

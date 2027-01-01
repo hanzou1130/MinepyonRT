@@ -19,6 +19,7 @@ constexpr int IdRefresh = 102;
 constexpr int IdConnect = 103;
 constexpr int IdDisconnect = 104;
 constexpr UINT_PTR TimerId = 1;
+constexpr UINT_PTR AnimationTimerId = 2;
 constexpr std::size_t MaximumQueuedLines = 1024;
 constexpr std::size_t MaximumLogCharacters = 65536;
 
@@ -58,6 +59,11 @@ struct App
     unsigned timerTick = 0;
     std::wstring connection;
     std::wstring logText;
+
+    ~App()
+    {
+        if (font != nullptr) DeleteObject(font);
+    }
 
     void Queue(Message::Kind kind, const std::string& text)
     {
@@ -207,33 +213,40 @@ struct App
         hasReport = true;
         updated = GetTickCount64();
         ++reports;
-        const LRESULT top = SendMessageW(rates, LB_GETTOPINDEX, 0, 0);
-        SendMessageW(rates, LB_RESETCONTENT, 0, 0);
-        for (std::size_t i = 0; i < report.threads.size() + 2; ++i)
+        const std::size_t count = report.threads.size() + 2;
+        const bool countChanged = SendMessageW(rates, LB_GETCOUNT, 0, 0) != static_cast<LRESULT>(count);
+        if (countChanged)
         {
-            SendMessageW(rates, LB_ADDSTRING, 0, 0);
+            const LRESULT top = SendMessageW(rates, LB_GETTOPINDEX, 0, 0);
+            SendMessageW(rates, LB_RESETCONTENT, 0, 0);
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                SendMessageW(rates, LB_ADDSTRING, 0, 0);
+            }
+            if (top != LB_ERR) SendMessageW(rates, LB_SETTOPINDEX, static_cast<WPARAM>(top), 0);
         }
-        if (top != LB_ERR) SendMessageW(rates, LB_SETTOPINDEX, static_cast<WPARAM>(top), 0);
         SYSTEMTIME now{};
         GetLocalTime(&now);
         wchar_t label[160];
         swprintf_s(label, L"Last report: %02u:%02u:%02u | Reports: %llu | Tick samples; ISR time not measured",
                    now.wHour, now.wMinute, now.wSecond, reports);
         SetWindowTextW(reportTime, label);
-        InvalidateRect(rates, nullptr, TRUE);
+        InvalidateRect(rates, nullptr, countChanged ? TRUE : FALSE);
     }
 
     void DemoReport()
     {
         ++demoTick;
         profiler::Report next;
-        next.threads = {500U + (demoTick % 20U) * 100U, 1000U + (demoTick % 30U) * 100U};
-        next.cpu = next.threads[0] + next.threads[1];
+        next.threads = {{"ThreadA", 500U + (demoTick % 20U) * 100U},
+                        {"ThreadADC", 1000U + (demoTick % 30U) * 100U}};
+        next.cpu = next.threads[0].rate + next.threads[1].rate;
         next.idle = 10000U - next.cpu;
         for (std::size_t i = 0; i < next.threads.size(); ++i)
         {
             char text[64];
-            sprintf_s(text, "Thread%02zu: %u.%02u%%", i, next.threads[i] / 100U, next.threads[i] % 100U);
+            sprintf_s(text, "Thread%02zu [%s]: %u.%02u%%", i, next.threads[i].name.c_str(),
+                      next.threads[i].rate / 100U, next.threads[i].rate % 100U);
             Queue(Message::Kind::Line, text);
         }
         for (const auto& item : {std::pair<const char*, unsigned>{"Idle", next.idle}, {"CPU", next.cpu}})
@@ -332,38 +345,97 @@ void DrawRate(App& app, const DRAWITEMSTRUCT& item)
     if (item.itemID == static_cast<UINT>(-1) || !app.hasReport) return;
     const std::size_t index = item.itemID;
     if (index >= app.report.threads.size() + 2) return;
+    const int width = item.rcItem.right - item.rcItem.left;
+    const int height = item.rcItem.bottom - item.rcItem.top;
+    if (width <= 0 || height <= 0) return;
+    HDC dc = CreateCompatibleDC(item.hDC);
+    if (dc == nullptr)
+    {
+        OutputDebugStringW(L"Profiler Monitor: failed to create drawing DC.\n");
+        return;
+    }
+    HBITMAP bitmap = CreateCompatibleBitmap(item.hDC, width, height);
+    if (bitmap == nullptr)
+    {
+        OutputDebugStringW(L"Profiler Monitor: failed to create drawing bitmap.\n");
+        DeleteDC(dc);
+        return;
+    }
+    HGDIOBJ previousBitmap = SelectObject(dc, bitmap);
+    if (previousBitmap == nullptr || previousBitmap == HGDI_ERROR)
+    {
+        OutputDebugStringW(L"Profiler Monitor: failed to select drawing bitmap.\n");
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+        return;
+    }
+    SetWindowOrgEx(dc, item.rcItem.left, item.rcItem.top, nullptr);
     const unsigned rate = index == 0 ? app.report.cpu : index == 1 ? app.report.idle
-        : app.report.threads[index - 2];
-    wchar_t label[32];
-    if (index == 0) wcscpy_s(label, L"CPU");
-    else if (index == 1) wcscpy_s(label, L"Idle");
-    else swprintf_s(label, L"Thread%02zu", index - 2);
-    FillRect(item.hDC, &item.rcItem, reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1));
-    SetBkMode(item.hDC, TRANSPARENT);
+        : app.report.threads[index - 2].rate;
+    std::wstring label;
+    if (index == 0) label = L"CPU";
+    else if (index == 1) label = L"Idle";
+    else
+    {
+        const auto& name = app.report.threads[index - 2].name;
+        label.assign(name.begin(), name.end());
+    }
+    HFONT previousFont = static_cast<HFONT>(SelectObject(dc, app.font));
+    FillRect(dc, &item.rcItem, reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1));
+    SetBkMode(dc, TRANSPARENT);
     RECT text = item.rcItem;
     text.left += 8;
     text.right = text.left + 105;
-    DrawTextW(item.hDC, label, -1, &text, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(dc, label.c_str(), -1, &text, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     RECT bar = item.rcItem;
     bar.left += 120;
     bar.right -= 85;
     bar.top += 7;
     bar.bottom -= 7;
-    FillRect(item.hDC, &bar, reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1));
+    FillRect(dc, &bar, reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1));
     RECT fill = bar;
     fill.right = fill.left + static_cast<LONG>((bar.right - bar.left) * rate / 10000U);
-    HBRUSH brush = CreateSolidBrush(RGB(32, 132, 198));
+    HBRUSH brush = CreateSolidBrush(RGB(46, 160, 82));
     if (brush != nullptr)
     {
-        FillRect(item.hDC, &fill, brush);
+        FillRect(dc, &fill, brush);
         DeleteObject(brush);
+    }
+    if (fill.right > fill.left)
+    {
+        const int saved = SaveDC(dc);
+        if (saved != 0)
+        {
+            IntersectClipRect(dc, fill.left, fill.top, fill.right, fill.bottom);
+            const int lightWidth = 120;
+            const int spacing = 220;
+            const int offset = static_cast<int>((GetTickCount64() / 20U) % static_cast<unsigned>(spacing));
+            for (int x = bar.left + offset - spacing; x < fill.right; x += spacing)
+            {
+                TRIVERTEX vertices[] = {
+                    {x, bar.top, 46U << 8, 160U << 8, 82U << 8, 0},
+                    {x + lightWidth / 2, bar.bottom, 145U << 8, 235U << 8, 165U << 8, 0},
+                    {x + lightWidth / 2, bar.top, 145U << 8, 235U << 8, 165U << 8, 0},
+                    {x + lightWidth, bar.bottom, 46U << 8, 160U << 8, 82U << 8, 0}
+                };
+                GRADIENT_RECT sections[] = {{0, 1}, {2, 3}};
+                GradientFill(dc, vertices, 4, sections, 2, GRADIENT_FILL_RECT_H);
+            }
+            RestoreDC(dc, saved);
+        }
     }
     wchar_t value[32];
     swprintf_s(value, L"%u.%02u%%", rate / 100U, rate % 100U);
     text = item.rcItem;
     text.left = text.right - 80;
     text.right -= 8;
-    DrawTextW(item.hDC, value, -1, &text, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(dc, value, -1, &text, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    BitBlt(item.hDC, item.rcItem.left, item.rcItem.top, width, height,
+           dc, item.rcItem.left, item.rcItem.top, SRCCOPY);
+    SelectObject(dc, previousFont);
+    SelectObject(dc, previousBitmap);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
 }
 
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
@@ -380,7 +452,24 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
     {
     case WM_CREATE:
     {
-        app->font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+        HDC dc = GetDC(hwnd);
+        if (dc == nullptr)
+        {
+            MessageBoxW(hwnd, L"Could not determine the display DPI.", L"Font error",
+                        MB_OK | MB_ICONERROR);
+            return -1;
+        }
+        const int fontHeight = -std::max(1, 16 - MulDiv(2, GetDeviceCaps(dc, LOGPIXELSY), 72));
+        ReleaseDC(hwnd, dc);
+        app->font = CreateFontW(fontHeight, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Meiryo UI");
+        if (app->font == nullptr)
+        {
+            MessageBoxW(hwnd, L"Meiryo UI font creation failed.", L"Font error",
+                        MB_OK | MB_ICONERROR);
+            return -1;
+        }
         app->portsLabel = Control(hwnd, L"STATIC", L"COM port", 0, 0);
         app->baudLabel = Control(hwnd, L"STATIC", L"Baud", 0, 0);
         app->ports = Control(hwnd, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, IdPorts);
@@ -419,6 +508,11 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             MessageBoxW(hwnd, WindowsError(GetLastError()).c_str(), L"Timer error", MB_OK | MB_ICONERROR);
             return -1;
         }
+        if (SetTimer(hwnd, AnimationTimerId, 16, nullptr) == 0)
+        {
+            MessageBoxW(hwnd, WindowsError(GetLastError()).c_str(), L"Animation timer error", MB_OK | MB_ICONERROR);
+            return -1;
+        }
         return 0;
     }
     case WM_SIZE:
@@ -441,11 +535,19 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         }
         break;
     case WM_TIMER:
-        if (app->demo && (++app->timerTick % 10U) == 0U) app->DemoReport();
-        app->Process();
+        if (wParam == TimerId)
+        {
+            if (app->demo && (++app->timerTick % 10U) == 0U) app->DemoReport();
+            app->Process();
+        }
+        else if (wParam == AnimationTimerId && app->hasReport)
+        {
+            InvalidateRect(app->rates, nullptr, FALSE);
+        }
         return 0;
     case WM_DESTROY:
         KillTimer(hwnd, TimerId);
+        KillTimer(hwnd, AnimationTimerId);
         app->serial.Close();
         PostQuitMessage(0);
         return 0;

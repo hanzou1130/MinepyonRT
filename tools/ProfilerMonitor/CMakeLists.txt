@@ -8,7 +8,7 @@ endif()
 add_executable(ProfilerMonitor WIN32 Main.cpp SerialReceiver.cpp ProfilerProtocol.cpp)
 target_compile_features(ProfilerMonitor PRIVATE cxx_std_17)
 target_compile_definitions(ProfilerMonitor PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(ProfilerMonitor PRIVATE comctl32 advapi32 shell32)
+target_link_libraries(ProfilerMonitor PRIVATE comctl32 advapi32 shell32 msimg32)
 
 add_executable(ProfilerMonitorTests tests/ProfilerProtocolTests.cpp ProfilerProtocol.cpp)
 target_compile_features(ProfilerMonitorTests PRIVATE cxx_std_17)

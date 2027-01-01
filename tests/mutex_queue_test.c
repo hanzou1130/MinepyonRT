@@ -10,8 +10,8 @@
 #include "../src/Kernel/Mutex/Mutex.c"
 #include "../src/Kernel/Interrupt.c"
 
-static TCB *testThread;
-static TCB idleThread;
+TCB *volatile ExeThread;
+TCB idleThread;
 static TCB bootThread;
 static uint8 locked;
 static uint32 yieldCount;
@@ -22,22 +22,6 @@ static uint32 yieldCount;
 uint8 Kernel_InternalRunning( void )
 {
     return 1U;
-}
-
-/*-------------------------------------------------------------------------------------------------
-    Kernel_InternalExeThread
--------------------------------------------------------------------------------------------------*/
-TCB *Kernel_InternalExeThread( void )
-{
-    return testThread;
-}
-
-/*-------------------------------------------------------------------------------------------------
-    Kernel_InternalIdleThread
--------------------------------------------------------------------------------------------------*/
-TCB *Kernel_InternalIdleThread( void )
-{
-    return &idleThread;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -106,7 +90,7 @@ void Kernel_PushThread( TCB *thread )
 -------------------------------------------------------------------------------------------------*/
 TCB *Kernel_Dispatcher( void )
 {
-    return testThread;
+    return ExeThread;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -130,19 +114,19 @@ static void TestMutexIntegration( void )
     secondWaiter.priority = 0U;
     secondWaiter.state = THREAD_READY;
 
-    testThread = &owner;
+    ExeThread = &owner;
     assert( MutexLock( &first ) == KERNEL_OK );
     assert( MutexLock( &second ) == KERNEL_OK );
-    testThread = &firstWaiter;
+    ExeThread = &firstWaiter;
     assert( MutexLock( &first ) == KERNEL_OK );
     assert( firstWaiter.state == THREAD_WAITING_MUTEX && firstWaiter.waitingMutex == &first );
     assert( owner.priority == 1U );
-    testThread = &secondWaiter;
+    ExeThread = &secondWaiter;
     assert( MutexLock( &second ) == KERNEL_OK );
     assert( secondWaiter.state == THREAD_WAITING_MUTEX && secondWaiter.waitingMutex == &second );
     assert( owner.priority == 0U && yieldCount == 2U );
 
-    testThread = &owner;
+    ExeThread = &owner;
     assert( MutexUnlock( &first ) == KERNEL_OK );
     assert( first.owner == &firstWaiter && firstWaiter.state == THREAD_READY );
     assert( firstWaiter.waitingMutex == NULL && owner.priority == 0U );
@@ -152,9 +136,9 @@ static void TestMutexIntegration( void )
     assert( secondWaiter.waitingMutex == NULL && owner.priority == 3U );
     assert( MtxQueue_Find( &second ) == NULL && owner.ownedMutexCount == 0U );
 
-    testThread = &firstWaiter;
+    ExeThread = &firstWaiter;
     assert( MutexUnlock( &first ) == KERNEL_OK );
-    testThread = &secondWaiter;
+    ExeThread = &secondWaiter;
     assert( MutexUnlock( &second ) == KERNEL_OK );
     assert( locked == 0U && firstWaiter.ownedMutexCount == 0U && secondWaiter.ownedMutexCount == 0U );
 }
@@ -180,27 +164,27 @@ static void TestTransitivePriority( void )
     waiter.priority = 0U;
     waiter.state = THREAD_READY;
 
-    testThread = &owner;
+    ExeThread = &owner;
     assert( MutexLock( &first ) == KERNEL_OK );
-    testThread = &intermediate;
+    ExeThread = &intermediate;
     assert( MutexLock( &second ) == KERNEL_OK );
     assert( MutexLock( &first ) == KERNEL_OK );
     assert( owner.priority == 1U && intermediate.waitingMutex == &first );
-    testThread = &waiter;
+    ExeThread = &waiter;
     assert( MutexLock( &second ) == KERNEL_OK );
     assert( intermediate.priority == 0U && owner.priority == 0U );
 
-    testThread = &owner;
+    ExeThread = &owner;
     assert( MutexUnlock( &first ) == KERNEL_OK );
     assert( first.owner == &intermediate && intermediate.state == THREAD_READY );
     assert( owner.priority == 3U && intermediate.priority == 0U &&
             intermediate.ownedMutexCount == 2U );
-    testThread = &intermediate;
+    ExeThread = &intermediate;
     assert( MutexUnlock( &second ) == KERNEL_OK );
     assert( second.owner == &waiter && waiter.state == THREAD_READY );
     assert( intermediate.priority == 1U );
     assert( MutexUnlock( &first ) == KERNEL_OK );
-    testThread = &waiter;
+    ExeThread = &waiter;
     assert( MutexUnlock( &second ) == KERNEL_OK );
     assert( MtxQueue_Find( &first ) == NULL && MtxQueue_Find( &second ) == NULL );
 }
@@ -270,7 +254,7 @@ int main( void )
     poolMutexes[ KERNEL_MAX_THREADS ].owner = &fullOwner;
     blocked.priority = 0U;
     blocked.state = THREAD_READY;
-    testThread = &blocked;
+    ExeThread = &blocked;
     assert( MutexLock( &poolMutexes[ KERNEL_MAX_THREADS ] ) == KERNEL_FULL );
     assert( blocked.state == THREAD_READY && blocked.waitingMutex == NULL );
     assert( fullOwner.priority == 3U && locked == 0U && yieldCount == 0U );

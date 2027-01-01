@@ -9,7 +9,7 @@
 #include "Mutex.h"
 
 /*-------------------------------------------------------------------------------------------------
-    ThreadState
+    KernelState
 -------------------------------------------------------------------------------------------------*/
 typedef enum
 {
@@ -27,6 +27,7 @@ typedef struct _TCB  TCB;
 
 struct _TCB
 {
+    const char *name;
     uint32  *frame;
     uint32   wakeTick;
     uint32   sliceRemaining;
@@ -43,10 +44,17 @@ struct _TCB
 } ;
 
 /*-------------------------------------------------------------------------------------------------
+    ThreadState
+-------------------------------------------------------------------------------------------------*/
+extern TCB *volatile ExeThread;
+extern TCB idleThread;
+
+/*-------------------------------------------------------------------------------------------------
     API
 -------------------------------------------------------------------------------------------------*/
-TCB    *Kernel_InternalExeThread    ( void );
-TCB    *Kernel_InternalIdleThread   ( void );
+#define Kernel_InternalExeThread( )  ( ExeThread )
+#define Kernel_InternalIdleThread( ) ( &idleThread )
+
 TCB    *Kernel_InternalBootThread   ( void );
 uint8   Kernel_InternalRunning      ( void );
 void    Kernel_PushThread           ( TCB *thread );
