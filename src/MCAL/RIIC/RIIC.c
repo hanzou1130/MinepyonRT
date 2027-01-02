@@ -65,7 +65,7 @@
 -------------------------------------------------------------------------------------------------*/
 typedef struct
 {
-    uint32 baseAddress;
+    uint32 base;
     uint16 transmitChannel;
     uint16 eventChannel;
     uint16 endChannel;
@@ -497,7 +497,7 @@ void    RIIC_Constructor( RIIC * this , uint8 unit )
         return;
     }
     config = & riicConfig[ unit ];
-    this->registers = ( volatile uint8 * )( uintptr )config->baseAddress;
+    this->registers = ( volatile uint8 * )( uintptr )config->base;
     PORT_Constructor( & this->sda, config->port, config->sdaPin, PORT_INPUT );
     PORT_Constructor( & this->scl, config->port, config->sclPin, PORT_INPUT );
     this->transmitChannel = config->transmitChannel;

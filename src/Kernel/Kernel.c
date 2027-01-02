@@ -11,11 +11,14 @@
 -------------------------------------------------------------------------------------------------*/
 #include    <stddef.h>
 #include    "type.h"
+#include    "Queue.h"
 #include    "MCAL.h"
 #include    "CGC.h"
 #include    "STBC.h"
 #include    "Kernel.h"
 #include    "Kernel_Internal.h"
+#include    "MtxQueue.h"
+#include    "Mutex.h"
 #include    "Debug.h"
 #include    "LCD.h"
 #include    "ThreadA.h"
@@ -39,27 +42,20 @@
 
 
 /*-------------------------------------------------------------------------------------------------
-    ThreadQueue
--------------------------------------------------------------------------------------------------*/
-typedef struct
-{
-    TCB *head;
-    TCB *tail;
-} ThreadQueue;
-
-/*-------------------------------------------------------------------------------------------------
     Object
 -------------------------------------------------------------------------------------------------*/
 static TCB              threads [ KERNEL_MAX_THREADS ];
 TCB                     idleThread;
 static TCB              bootThread;
-static ThreadQueue      RdyQueue[ KERNEL_PRIORITY_LEVELS ];
+static Queue            RdyQueue[ KERNEL_PRIORITY_LEVELS ];
+MtxQueueEntry           MtxQueue[ KERNEL_MAX_THREADS ];
 static uint64           stacks  [ KERNEL_MAX_THREADS + 1U ][ STACK_SIZE ];
 static uint8            threadCount;
 TCB *volatile ExeThread;
 static volatile uint8   running;
 static volatile uint32  tickCount;
 static Profiler     kernelProfiler;
+static Mutex        spinMutex;
 static RLIN3 *kernelSerial;
 static RIIC *kernelLcdBus;
 
@@ -114,7 +110,7 @@ static void Kernel_ThreadEntry( Thread entry )
 {
     entry( );
     Kernel_DI( );
-    if ( ExeThread->ownedMutexCount != 0U )
+    if ( MtxQueue_OwnedCount( ExeThread ) != 0U )
     {
         Kernel_Fail( );
     }
@@ -159,12 +155,11 @@ static void Kernel_SetupThread( TCB *thread, uint8 index, Thread entry, uint8 pr
     thread->basePriority    = priority;
     thread->priority        = priority;
     thread->state           = THREAD_READY;
-    thread->waitNext        = NULL;
-    thread->waitingMutex    = NULL;
+    QueueNode_Constructor( &thread->readyNode , thread );
+    QueueNode_Constructor( &thread->waitNode , thread );
     thread->waitingEvent    = NULL;
     thread->waitResult      = KERNEL_OK;
     thread->waitTimeoutEnabled = 0U;
-    thread->ownedMutexCount = 0U;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -172,19 +167,7 @@ static void Kernel_SetupThread( TCB *thread, uint8 index, Thread entry, uint8 pr
 -------------------------------------------------------------------------------------------------*/
 void    Kernel_PushThread( TCB *thread )
 {
-    ThreadQueue *queue = &RdyQueue[ thread->priority ];
-
-    if ( queue->head == NULL )
-    {
-        queue->head  = thread;
-        thread->next = thread;
-    }
-    else
-    {
-        thread->next = queue->head;
-        queue->tail->next = thread;
-    }
-    queue->tail = thread;
+    Queue_Push( &RdyQueue[ thread->priority ] , &thread->readyNode );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -192,33 +175,7 @@ void    Kernel_PushThread( TCB *thread )
 -------------------------------------------------------------------------------------------------*/
 void Kernel_RemoveReadyThread( TCB *thread )
 {
-    ThreadQueue *queue = &RdyQueue[ thread->priority ];
-    TCB *previous;
-
-    if ( queue->head == queue->tail )
-    {
-        queue->head = NULL;
-        queue->tail = NULL;
-    }
-    else if ( queue->head == thread )
-    {
-        queue->head = thread->next;
-        queue->tail->next = queue->head;
-    }
-    else
-    {
-        previous = queue->head;
-        while ( previous->next != thread )
-        {
-            previous = previous->next;
-        }
-        previous->next = thread->next;
-        if ( queue->tail == thread )
-        {
-            queue->tail = previous;
-        }
-    }
-    thread->next = NULL;
+    Queue_Remove( &RdyQueue[ thread->priority ] , &thread->readyNode );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -242,11 +199,16 @@ void Kernel_Constructor( Kernel_Event *event )
     tickCount       = 0U;
     running         = 0U;
     Kernel_InterruptReset( );
+    if ( MutexKernel_Install( ) != MUTEX_OK )
+    {
+        Kernel_Fail( );
+        return;
+    }
     Profiler_Constructor( &kernelProfiler );
+    Mutex_Constructor( &spinMutex );
     for ( priority = 0U ; priority < KERNEL_PRIORITY_LEVELS ; priority++ )
     {
-        RdyQueue[ priority ].head = NULL;
-        RdyQueue[ priority ].tail = NULL;
+        Queue_Constructor( &RdyQueue[ priority ] );
     }
     Kernel_EventInit( event );
 
@@ -284,7 +246,7 @@ void Kernel_Configure( RLIN3 *serial, Debug *debug, RIIC *lcdBus, LCD *lcd,
     ThreadADC_Configure( lcd );
     ThreadENC_Configure( lcd );
     ThreadINT_Configure( lcd, deepstop );
-    Profiler_Configure( &kernelProfiler, transmit );
+    Profiler_Configure( &kernelProfiler , transmit , ThreadENC_Report );
     if ( Kernel_CreateThread( Kernel_Debug, 1U, "Kernel_Debug" ) != KERNEL_OK )
     {
         Kernel_Fail( );
@@ -327,12 +289,14 @@ TCB *Kernel_Dispatcher( void )
 {
     uint8 priority;
     TCB *next = &idleThread;
+    QueueNode *node;
 
     for ( priority = 0U ; priority < KERNEL_PRIORITY_LEVELS ; priority ++ )
     {
-        if ( RdyQueue[ priority ].head != NULL )
+        node = Queue_Head( &RdyQueue[ priority ] );
+        if ( node != NULL )
         {
-            next = RdyQueue[ priority ].head;
+            next = node->value;
             break;
         }
     }
@@ -344,13 +308,7 @@ TCB *Kernel_Dispatcher( void )
 -------------------------------------------------------------------------------------------------*/
 static void Kernel_RotateThread( TCB *thread )
 {
-    ThreadQueue *queue = &RdyQueue[ thread->priority ];
-
-    if ( queue->head != queue->tail )
-    {
-        queue->tail = queue->head;
-        queue->head = queue->head->next;
-    }
+    Queue_Rotate( &RdyQueue[ thread->priority ] );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -362,7 +320,7 @@ uint32 Kernel_Start( void )
 
     if ( ( threadCount == 0U )
          || ( running != 0U )
-         || ( bootThread.ownedMutexCount != 0U )
+         || ( MtxQueue_OwnedCount( &bootThread ) != 0U )
          || ( Kernel_Dispatcher( ) == &idleThread ) )
     {
         return KERNEL_INVALID;
@@ -393,6 +351,30 @@ uint32 Kernel_Start( void )
     Kernel_InterruptPrepareSwitch( );
     Kernel_ArchStart( ExeThread->frame );
     return KERNEL_INVALID;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Kernel_Spinlock
+-------------------------------------------------------------------------------------------------*/
+void Kernel_Spinlock( uint32 us )
+{
+    if ( ( us == 0U )
+         || ( us > KERNEL_SPIN_MAX_US ) )
+    {
+        Kernel_Fail( );
+    }
+    if ( MutexLock( &spinMutex ) != MUTEX_OK )
+    {
+        Kernel_Fail( );
+    }
+    if ( Profiler_WaitUs( &kernelProfiler, us ) == 0U )
+    {
+        Kernel_Fail( );
+    }
+    if ( MutexUnlock( &spinMutex ) != MUTEX_OK )
+    {
+        Kernel_Fail( );
+    }
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -500,8 +482,7 @@ void    Kernel_Wakeup   ( void )
 -------------------------------------------------------------------------------------------------*/
 void    Kernel_EventInit( Kernel_Event *event )
 {
-    event->waitersHead  = NULL;
-    event->waitersTail  = NULL;
+    Queue_Constructor( &event->waiters );
     event->signaled     = 0U;
 }
 
@@ -511,7 +492,7 @@ void    Kernel_EventInit( Kernel_Event *event )
 uint32 Kernel_EventReset( Kernel_Event *event )
 {
     Kernel_DI( );
-    if ( event->waitersHead != NULL )
+    if ( Queue_Head( &event->waiters ) != NULL )
     {
         Kernel_EI( );
         return KERNEL_INVALID;
@@ -526,14 +507,12 @@ uint32 Kernel_EventReset( Kernel_Event *event )
 -------------------------------------------------------------------------------------------------*/
 static void Kernel_EventRemoveWaiter( Kernel_Event *event, TCB *thread )
 {
-    TCB *previous = NULL;
-    TCB *current = event->waitersHead;
+    QueueNode *current = Queue_Head( &event->waiters );
 
     while ( ( current != NULL )
-         && ( current != thread ) )
+         && ( current != &thread->waitNode ) )
     {
-        previous = current;
-        current = current->waitNext;
+        current = current->next;
     }
     if ( current == NULL )
     {
@@ -541,19 +520,7 @@ static void Kernel_EventRemoveWaiter( Kernel_Event *event, TCB *thread )
         return;
     }
 
-    if ( previous == NULL )
-    {
-        event->waitersHead = current->waitNext;
-    }
-    else
-    {
-        previous->waitNext = current->waitNext;
-    }
-    if ( event->waitersTail == current )
-    {
-        event->waitersTail = previous;
-    }
-    current->waitNext = NULL;
+    Queue_Remove( &event->waiters , current );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -590,17 +557,8 @@ uint32 Kernel_EventWait( Kernel_Event *event, uint32 timeoutTicks )
     thread->waitTimeoutEnabled = ( uint8 )( timeoutTicks != KERNEL_EVENT_WAIT_FOREVER );
     thread->wakeTick = tickCount + timeoutTicks;
     thread->waitResult = KERNEL_INVALID;
-    thread->waitNext = NULL;
     thread->state = THREAD_WAITING_EVENT;
-    if ( event->waitersTail == NULL )
-    {
-        event->waitersHead = thread;
-    }
-    else
-    {
-        event->waitersTail->waitNext = thread;
-    }
-    event->waitersTail = thread;
+    Queue_Push( &event->waiters , &thread->waitNode );
     Kernel_RemoveExeThread( );
     Kernel_Yield( );
     return thread->waitResult;
@@ -611,24 +569,21 @@ uint32 Kernel_EventWait( Kernel_Event *event, uint32 timeoutTicks )
 -------------------------------------------------------------------------------------------------*/
 uint32 Kernel_EventSignalFromISR( Kernel_Event *event )
 {
-    TCB *previous;
     TCB *current;
     TCB *best = NULL;
-    TCB *bestPrevious = NULL;
+    QueueNode *node;
 
     Kernel_DI( );
-    previous = NULL;
-    current = event->waitersHead;
-    while ( current != NULL )
+    node = Queue_Head( &event->waiters );
+    while ( node != NULL )
     {
+        current = node->value;
         if ( ( best == NULL )
              || ( current->priority < best->priority ) )
         {
             best = current;
-            bestPrevious = previous;
         }
-        previous = current;
-        current = current->waitNext;
+        node = node->next;
     }
 
     if ( best == NULL )
@@ -637,19 +592,7 @@ uint32 Kernel_EventSignalFromISR( Kernel_Event *event )
     }
     else
     {
-        if ( bestPrevious == NULL )
-        {
-            event->waitersHead = best->waitNext;
-        }
-        else
-        {
-            bestPrevious->waitNext = best->waitNext;
-        }
-        if ( event->waitersTail == best )
-        {
-            event->waitersTail = bestPrevious;
-        }
-        best->waitNext = NULL;
+        Queue_Remove( &event->waiters , &best->waitNode );
         best->waitingEvent = NULL;
         best->waitTimeoutEnabled = 0U;
         best->waitResult = KERNEL_OK;
@@ -678,6 +621,8 @@ uint32 Kernel_GetTicks( void )
 -------------------------------------------------------------------------------------------------*/
 uint32 *Kernel_Schedule( uint32 *frame )
 {
+    Profiler_Account( &kernelProfiler, ExeThread == &idleThread ? PROFILER_IDLE_INDEX :
+                      ( uint8 )( ExeThread - threads ) );
     ExeThread->frame = frame;
     ExeThread->sliceRemaining = KERNEL_TIME_SLICE_MS;
     ExeThread = Kernel_Dispatcher( );
@@ -702,6 +647,8 @@ uint32 *Kernel_InterruptExit( uint32 *frame )
     next = Kernel_Dispatcher( );
     if ( next->priority < ExeThread->priority )
     {
+        Profiler_Account( &kernelProfiler, ExeThread == &idleThread ? PROFILER_IDLE_INDEX :
+                          ( uint8 )( ExeThread - threads ) );
         ExeThread = next;
         return next->frame;
     }
@@ -717,14 +664,6 @@ uint32 *KernelTick( uint32 *frame )
     uint8 i;
 
     OSTM0_ClearInterrupt( );
-    if ( ExeThread == &idleThread )
-    {
-        Profiler_Record( &kernelProfiler, PROFILER_IDLE_INDEX );
-    }
-    else
-    {
-        Profiler_Record( &kernelProfiler, ( uint8 )( ExeThread - threads ) );
-    }
     ExeThread->frame = frame;
     tickCount++;
     for ( i = 0U ; i < threadCount ; i ++ )
@@ -758,6 +697,8 @@ uint32 *KernelTick( uint32 *frame )
             Kernel_RotateThread( ExeThread );
         }
     }
+    Profiler_Account( &kernelProfiler, ExeThread == &idleThread ? PROFILER_IDLE_INDEX :
+                      ( uint8 )( ExeThread - threads ) );
     ExeThread = Kernel_Dispatcher( );
 
     return ExeThread->frame;

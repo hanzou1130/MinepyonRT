@@ -11,18 +11,17 @@
 static jmp_buf monitorJump;
 static Profiler monitor;
 static TCB monitorThreads[ 3 ];
+TCB *volatile ExeThread;
+TCB idleThread;
 static uint32 mockPsw;
-static uint8 threadContext = 1U;
-static uint8 initializeFailure;
-static uint8 startFailure;
-static uint8 stopFailure;
+static uint32 counter;
 static uint32 starts;
 static uint32 stops;
 static uint32 waits;
 static uint32 messages;
 static uint32 expectedMessages;
 static const char **expectedLines;
-static uint8 sampleOnTransmit;
+static uint8 accountOnTransmit;
 static uint8 waitFailure;
 static uint8 monitorLocked;
 
@@ -51,9 +50,9 @@ uint32 MutexUnlock( Mutex *mutex )
 -------------------------------------------------------------------------------------------------*/
 void TAUJ_Constructor( TAUJ *this, uint8 unit, uint8 channel )
 {
-    assert( this == &monitor.timer );
-    assert( unit == 0U && channel == 3U );
-    this->baseAddress = 0UL;
+    assert( ( this == &monitor.timer && unit == 0U && channel == 3U )
+            || ( this == &monitor.timingTimer && unit == 3U && channel == 0U ) );
+    this->base = 0UL;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -61,12 +60,42 @@ void TAUJ_Constructor( TAUJ *this, uint8 unit, uint8 channel )
 -------------------------------------------------------------------------------------------------*/
 void TAUJ_Initialize( TAUJ *this, uint64 periodMs )
 {
-    assert( this == &monitor.timer );
-    assert( periodMs == ( uint64 )KERNEL_TIME_SLICE_MS * 100U );
-    if ( initializeFailure != 0U )
-    {
-        KernelFail( );
-    }
+    assert( ( this == &monitor.timer && periodMs == ( uint64 )KERNEL_TIME_SLICE_MS * 100U )
+            || ( this == &monitor.timingTimer && periodMs == 1U ) );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TAUJ_SetReload
+-------------------------------------------------------------------------------------------------*/
+void TAUJ_SetReload( TAUJ *this, uint32 reload )
+{
+    assert( this == &monitor.timingTimer && reload == 0xFFFFFFFFUL );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TAUJ_StartInput
+-------------------------------------------------------------------------------------------------*/
+void TAUJ_StartInput( TAUJ *this )
+{
+    assert( this == &monitor.timingTimer );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TAUJ_GetCounter
+-------------------------------------------------------------------------------------------------*/
+uint32 TAUJ_GetCounter( TAUJ *this )
+{
+    assert( this == &monitor.timingTimer );
+    return counter;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TAUJ_WaitUs
+-------------------------------------------------------------------------------------------------*/
+uint8 TAUJ_WaitUs( TAUJ *this, uint32 us )
+{
+    assert( this == &monitor.timingTimer && us != 0U );
+    return 1U;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -75,12 +104,7 @@ void TAUJ_Initialize( TAUJ *this, uint64 periodMs )
 void TAUJ_Start( TAUJ *this )
 {
     assert( this == &monitor.timer );
-    assert( mockPsw == 0U );
     starts++;
-    if ( startFailure != 0U )
-    {
-        KernelFail( );
-    }
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -88,13 +112,8 @@ void TAUJ_Start( TAUJ *this )
 -------------------------------------------------------------------------------------------------*/
 void TAUJ_Stop( TAUJ *this )
 {
-    assert( this == &monitor.timer );
-    assert( mockPsw == 0U );
+    assert( this == &monitor.timer || this == &monitor.timingTimer );
     stops++;
-    if ( stopFailure != 0U )
-    {
-        KernelFail( );
-    }
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -106,11 +125,11 @@ void LED_Constructor( LED *this, uint8 channel, uint8 pin )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    Kernel_IsThreadContext
+    Kernel_InternalRunning
 -------------------------------------------------------------------------------------------------*/
-uint8 Kernel_IsThreadContext( void )
+uint8 Kernel_InternalRunning( void )
 {
-    return threadContext;
+    return 1U;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -146,9 +165,9 @@ uint32 Kernel_Wait( uint32 ticks )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    KernelFail
+    Kernel_Fail
 -------------------------------------------------------------------------------------------------*/
-void KernelFail( void )
+void Kernel_Fail( void )
 {
     longjmp( monitorJump, 1 );
 }
@@ -161,11 +180,22 @@ static void Transmit( const char *text )
     assert( mockPsw == 0U && messages < expectedMessages );
     assert( strcmp( text, expectedLines[ messages ] ) == 0 );
     messages++;
-    if ( sampleOnTransmit != 0U )
+    if ( accountOnTransmit != 0U )
     {
-        sampleOnTransmit = 0U;
-        Profiler_Record( &monitor, 2U );
+        accountOnTransmit = 0U;
+        Kernel_DI( );
+        counter -= 50U;
+        Profiler_Account( &monitor, 2U );
+        Kernel_EI( );
     }
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ReportExtra
+-------------------------------------------------------------------------------------------------*/
+static void ReportExtra( void ( *transmit )( const char *text ) )
+{
+    transmit( "ENC: +1\r\n" );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -217,30 +247,41 @@ static void TestRates( void )
         "Idle:     100.00%\r\n",
         "CPU:        0.00%\r\n"
     };
-    static const char *empty[ ] = { "ThreadMonitor: no samples\r\n" };
+    static const char *empty[ ] = { "ThreadMonitor: no elapsed time\r\n" };
+    static const char *emptyWithReport[ ] =
+    {
+        "ThreadMonitor: no elapsed time\r\n",
+        "ENC: +1\r\n"
+    };
 
     Profiler_Constructor( &monitor );
     monitorThreads[ 0 ].name = "ThreadA";
     monitorThreads[ 1 ].name = "ThreadADC";
     monitorThreads[ 2 ].name = "Profiler_Run";
     assert( Profiler_Initialize( &monitor, monitorThreads, 3U ) == KERNEL_OK );
-    Profiler_Configure( &monitor, Transmit );
-    Profiler_Record( &monitor, 0U );
-    Profiler_Record( &monitor, 1U );
-    Profiler_Record( &monitor, PROFILER_IDLE_INDEX );
-    sampleOnTransmit = 1U;
+    Profiler_Configure( &monitor , Transmit , NULL );
+    counter = 1000U;
+    Profiler_Start( &monitor );
+    counter = 900U;
+    Profiler_Account( &monitor, 0U );
+    counter = 800U;
+    Profiler_Account( &monitor, 1U );
+    counter = 700U;
+    Profiler_Account( &monitor, PROFILER_IDLE_INDEX );
+    ExeThread = &monitorThreads[ 2 ];
+    accountOnTransmit = 1U;
     RunReport( mixed, 5U );
-    assert( monitor.total == 1U && monitor.samples[ 2 ] == 1U );
+    assert( monitor.elapsed[ 2 ] == 50U );
     RunReport( busy, 5U );
-    assert( monitor.total == 0U );
+    assert( monitor.elapsed[ 2 ] == 0U );
     RunReport( empty, 1U );
-    monitor.total = MONITOR_MAX_SAMPLES - 1U;
-    monitor.samples[ PROFILER_IDLE_INDEX ] = MONITOR_MAX_SAMPLES - 1U;
-    Profiler_Record( &monitor, PROFILER_IDLE_INDEX );
-    Profiler_Record( &monitor, 0U );
-    assert( monitor.total == MONITOR_MAX_SAMPLES && monitor.samples[ 0 ] == 0U );
+    Profiler_Configure( &monitor , Transmit , ReportExtra );
+    RunReport( emptyWithReport , 2U );
+    Profiler_Configure( &monitor , Transmit , NULL );
+    ExeThread = &idleThread;
+    counter -= 100U;
     RunReport( idle, 5U );
-    assert( monitor.total == 0U && monitor.samples[ PROFILER_IDLE_INDEX ] == 0U );
+    assert( monitor.elapsed[ PROFILER_IDLE_INDEX ] == 0U );
     waitFailure = 1U;
     waits = 0U;
     if ( setjmp( monitorJump ) == 0 )
@@ -257,70 +298,24 @@ static void TestRates( void )
 static void TestLedLifecycle( void )
 {
     Profiler_Constructor( &monitor );
-    initializeFailure = 1U;
-    if ( setjmp( monitorJump ) == 0 )
-    {
-        Profiler_Initialize( &monitor, monitorThreads, 1U );
-        assert( 0 );
-    }
-    assert( monitor.timerActive == 0U );
-    initializeFailure = 0U;
     assert( Profiler_Initialize( &monitor, monitorThreads, 1U ) == KERNEL_OK );
-    startFailure = 1U;
-    if ( setjmp( monitorJump ) == 0 )
-    {
-        Profiler_Start( &monitor );
-        assert( 0 );
-    }
-    assert( starts == 1U && stops == 0U && monitor.timerActive != 0U );
-    assert( Profiler_Shutdown( &monitor ) == KERNEL_OK );
-    assert( stops == 1U && monitor.timerActive == 0U );
-    startFailure = 0U;
-    assert( Profiler_Start( &monitor ) == KERNEL_OK );
-    assert( Profiler_Stop( &monitor ) == KERNEL_OK && monitor.timerActive == 0U );
-    assert( Profiler_Resume( &monitor ) == KERNEL_OK && monitor.timerActive != 0U );
-    threadContext = 0U;
-    if ( setjmp( monitorJump ) == 0 )
-    {
-        Profiler_Stop( &monitor );
-        assert( 0 );
-    }
-    assert( monitor.timerActive != 0U && mockPsw == 0U );
-    threadContext = 1U;
-    stopFailure = 1U;
-    if ( setjmp( monitorJump ) == 0 )
-    {
-        Profiler_Stop( &monitor );
-        assert( 0 );
-    }
-    assert( monitor.timerActive != 0U && mockPsw == 0U && monitorLocked != 0U );
-    stopFailure = 0U;
-    assert( Profiler_Shutdown( &monitor ) == KERNEL_OK );
-    assert( monitor.timerActive == 0U && starts == 3U && stops == 4U );
-    monitorLocked = 0U;
-
-    startFailure = 1U;
-    if ( setjmp( monitorJump ) == 0 )
-    {
-        Profiler_Resume( &monitor );
-        assert( 0 );
-    }
-    assert( monitor.timerActive != 0U && monitorLocked != 0U );
-    startFailure = 0U;
-    assert( Profiler_Shutdown( &monitor ) == KERNEL_OK );
-    assert( monitor.timerActive == 0U && stops == 5U );
-    monitorLocked = 0U;
-
-    monitor.timerActive = 1U;
-    stopFailure = 1U;
-    if ( setjmp( monitorJump ) == 0 )
-    {
-        Profiler_Shutdown( &monitor );
-        assert( 0 );
-    }
-    assert( monitor.timerActive == 0U && stops == 6U );
-    assert( Profiler_Shutdown( &monitor ) == KERNEL_OK && stops == 6U );
-    stopFailure = 0U;
+    ExeThread = &monitorThreads[ 0 ];
+    counter = 1000U;
+    Profiler_Start( &monitor );
+    counter = 900U;
+    Profiler_Stop( &monitor );
+    assert( monitor.timerActive == 0U && monitor.elapsed[ 0 ] == 100U );
+    assert( starts == 1U && stops == 2U && mockPsw == 0U );
+    counter = 500U;
+    Profiler_Account( &monitor, 0U );
+    assert( monitor.elapsed[ 0 ] == 100U );
+    Profiler_Wakeup( &monitor );
+    counter = 450U;
+    Profiler_Account( &monitor, 0U );
+    assert( monitor.elapsed[ 0 ] == 150U && monitor.timerActive != 0U );
+    assert( starts == 2U && monitorLocked == 0U && mockPsw == 0U );
+    Profiler_Destructor( &monitor );
+    assert( stops == 4U && monitor.timerActive == 0U );
 }
 
 /*-------------------------------------------------------------------------------------------------

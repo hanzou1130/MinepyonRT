@@ -200,7 +200,7 @@ void Kernel_Configure( RLIN3 *serial, Debug *debug, RIIC *bus, LCD *display,
     ThreadADC_Configure( display );
     ThreadENC_Configure( display );
     ThreadINT_Configure( display, deepstop );
-    Profiler_Configure( &kernelProfiler, transmit );
+    Profiler_Configure( &kernelProfiler , transmit , ThreadENC_Report );
     assert( Kernel_CreateThread( Kernel_Debug, 1U, "Kernel_Debug" ) == KERNEL_OK );
     assert( Kernel_CreateThread( Profiler_Run, 1U, "Profiler_Run" ) == KERNEL_OK );
 }
@@ -429,11 +429,21 @@ void ThreadENC_Configure( LCD *display )
 }
 
 /*-------------------------------------------------------------------------------------------------
+    ThreadENC_Report
+-------------------------------------------------------------------------------------------------*/
+void ThreadENC_Report( void ( *transmit )( const char *text ) )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
     Profiler_Configure
 -------------------------------------------------------------------------------------------------*/
-void Profiler_Configure( Profiler *this, void ( *transmit )( const char *text ) )
+void Profiler_Configure( Profiler *this , void ( *transmit )( const char *text ) ,
+                         void ( *report )( void ( *transmit )( const char *text ) ) )
 {
     assert( transmit == Debug_TransmitApplication );
+    assert( report == ThreadENC_Report );
 }
 
 /*-------------------------------------------------------------------------------------------------

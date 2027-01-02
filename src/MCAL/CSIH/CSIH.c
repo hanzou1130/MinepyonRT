@@ -15,16 +15,16 @@
 -------------------------------------------------------------------------------------------------*/
 #define CSIH_INPUT_CLOCK_HZ     80000000UL
 #define CSIH_MAX_CLOCK_HZ       10000000UL
-#define CSIH_CTL0( this )       REG8( ( this )->baseAddress + 0x0000UL )
-#define CSIH_STR0( this )       REG32( ( this )->baseAddress + 0x0004UL )
-#define CSIH_CTL1( this )       REG32( ( this )->baseAddress + 0x0010UL )
-#define CSIH_CTL2( this )       REG16( ( this )->baseAddress + 0x0014UL )
-#define CSIH_TX0W( this )       REG32( ( this )->baseAddress + 0x1008UL )
-#define CSIH_RX0H( this )       REG16( ( this )->baseAddress + 0x1014UL )
-#define CSIH_MCTL0( this )      REG16( ( this )->baseAddress + 0x1040UL )
-#define CSIH_CFG( this )        REG32( ( this )->baseAddress + 0x1044UL \
+#define CSIH_CTL0( this )       REG8( ( this )->base + 0x0000UL )
+#define CSIH_STR0( this )       REG32( ( this )->base + 0x0004UL )
+#define CSIH_CTL1( this )       REG32( ( this )->base + 0x0010UL )
+#define CSIH_CTL2( this )       REG16( ( this )->base + 0x0014UL )
+#define CSIH_TX0W( this )       REG32( ( this )->base + 0x1008UL )
+#define CSIH_RX0H( this )       REG16( ( this )->base + 0x1014UL )
+#define CSIH_MCTL0( this )      REG16( ( this )->base + 0x1040UL )
+#define CSIH_CFG( this )        REG32( ( this )->base + 0x1044UL \
                                       + ( uint32 )( this )->chipSelect * 4UL )
-#define CSIH_BRS0( this )       REG16( ( this )->baseAddress + 0x1068UL )
+#define CSIH_BRS0( this )       REG16( ( this )->base + 0x1068UL )
 
 #define CSIH_CTL0_ENABLE        0xE1U
 #define CSIH_CTL1_CKR           0x00020000UL
@@ -41,7 +41,7 @@
 -------------------------------------------------------------------------------------------------*/
 typedef struct
 {
-    uintptr baseAddress;
+    uintptr base;
     uint16 interruptChannel;
     uint8 chipSelectCount;
 } CSIH_Unit;
@@ -84,7 +84,7 @@ static void CSIH_MaskInterrupts( CSIH *this )
 /*-------------------------------------------------------------------------------------------------
     CSIH_SetupPin
 -------------------------------------------------------------------------------------------------*/
-static void CSIH_SetupPin( PORT *port , uint8 functionNo , uint8 direction )
+static void CSIH_SetupPin( PORT *port , uint8 functionNo , uint8 direction , uint8 peripheralControl )
 {
     PORT_SetDirection( port , PORT_INPUT );
     PORT_SetMode( port , PORT_MODE_GPIO );
@@ -93,7 +93,7 @@ static void CSIH_SetupPin( PORT *port , uint8 functionNo , uint8 direction )
     PORT_SetBidirection( port , 0U );
     PORT_SetPullup( port , 0U );
     PORT_SetInputBuffer( port , direction == PORT_INPUT ? 1U : 0U );
-    PORT_SetPeripheralInput( port , 0U );
+    PORT_SetPeripheralInput( port , peripheralControl );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -302,9 +302,9 @@ void CSIH_Constructor( CSIH *this , uint8 unit , const CSIH_Pins *pins , uint8 c
             return;
         }
     }
-    this->baseAddress = 0UL;
+    this->base = 0UL;
     this->pins = *pins;
-    this->mutex.owner = NULL;
+    Mutex_Constructor( &this->mutex );
     Kernel_EventInit( &this->event );
     this->transmit = NULL;
     this->receive = NULL;
@@ -326,7 +326,7 @@ void CSIH_Constructor( CSIH *this , uint8 unit , const CSIH_Pins *pins , uint8 c
     if ( ( unit < CSIH_UNIT_COUNT )
          && ( chipSelect < csihUnits[ unit ].chipSelectCount ) )
     {
-        this->baseAddress = csihUnits[ unit ].baseAddress;
+        this->base = csihUnits[ unit ].base;
     }
 }
 
@@ -343,7 +343,7 @@ uint32 CSIH_Initialize( CSIH *this , const CSIH_Config *config )
     uint32 result;
     uint32 clockSource;
 
-    if ( this->baseAddress == 0UL )
+    if ( this->base == 0UL )
     {
         return CSIH_RESULT_INVALID;
     }
@@ -381,10 +381,10 @@ uint32 CSIH_Initialize( CSIH *this , const CSIH_Config *config )
     this->initialized = 0U;
     Kernel_EI( );
 
-    CSIH_SetupPin( &this->sck , this->pins.sck.functionNo , PORT_OUTPUT );
-    CSIH_SetupPin( &this->so , this->pins.so.functionNo , PORT_OUTPUT );
-    CSIH_SetupPin( &this->si , this->pins.si.functionNo , PORT_INPUT );
-    CSIH_SetupPin( &this->cs , this->pins.cs.functionNo , PORT_OUTPUT );
+    CSIH_SetupPin( &this->sck , this->pins.sck.functionNo , PORT_OUTPUT , 1U );
+    CSIH_SetupPin( &this->so , this->pins.so.functionNo , PORT_OUTPUT , 1U );
+    CSIH_SetupPin( &this->si , this->pins.si.functionNo , PORT_INPUT , 0U );
+    CSIH_SetupPin( &this->cs , this->pins.cs.functionNo , PORT_OUTPUT , 0U );
 
     /* CKR selects idle polarity; with CKP=0, DAP is the inverse of SPI CPHA. */
     if ( config->mode < CSIH_MODE2 )
@@ -432,7 +432,7 @@ void CSIH_Destructor( CSIH *this )
     uint16 channel;
     uint16 i;
 
-    if ( this->baseAddress == 0UL )
+    if ( this->base == 0UL )
     {
         return;
     }
@@ -475,7 +475,7 @@ uint32 CSIH_Transfer( CSIH *this , const uint16 *transmit , uint16 *receive ,
     uint32 waitResult;
     uint32 result;
 
-    if ( ( this->baseAddress == 0UL )
+    if ( ( this->base == 0UL )
          || ( Kernel_IsThreadContext( ) == 0U ) )
     {
         return CSIH_RESULT_INVALID;

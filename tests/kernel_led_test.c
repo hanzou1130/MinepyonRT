@@ -2,6 +2,7 @@
 #include <setjmp.h>
 #include <string.h>
 #include "type.h"
+#include "CriticalPort.h"
 #include "Debug.h"
 #include "ThreadA.h"
 #include "ThreadADC.h"
@@ -18,19 +19,42 @@
 #include "VDI.h"
 
 #include "../src/Kernel/Kernel.c"
+#include "../src/Kernel/Kernel_Priority.c"
 #include "../src/Kernel/Interrupt.c"
 #include "../src/Kernel/Profiler/Profiler.c"
 #include "../src/Kernel/Mutex/MtxQueue.c"
 #include "../src/Kernel/Mutex/Mutex.c"
+#include "../src/Kernel/Mutex/MutexKernel.c"
+#include "../src/Kernel/DLINK/DLINK.c"
+#include "../src/Kernel/Queue/Queue.c"
 
 static Kernel_Event constructorEvent;
 
 #define currentThread ExeThread
 #define Kernel_RemoveCurrentThread Kernel_RemoveExeThread
+#define KernelSchedule Kernel_Schedule
+#define KernelFail Kernel_Fail
+
+/*-------------------------------------------------------------------------------------------------
+    CriticalPort_Enter
+-------------------------------------------------------------------------------------------------*/
+uint32 CriticalPort_Enter( void )
+{
+    return 0x20U;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    CriticalPort_Leave
+-------------------------------------------------------------------------------------------------*/
+void CriticalPort_Leave( uint32 psw )
+{
+    assert( psw == 0x20U );
+}
 
 static uint64 configuredPeriod;
 static uint32 starts;
 static uint32 stops;
+static uint32 timingCounter = 0xFFFFFFFFUL;
 static uint8 timerRunning;
 static uint8 exitOnStop;
 static jmp_buf failJump;
@@ -135,6 +159,14 @@ void ThreadENC_Configure( LCD *device )
 }
 
 /*-------------------------------------------------------------------------------------------------
+    ThreadENC_Report
+-------------------------------------------------------------------------------------------------*/
+void ThreadENC_Report( void ( *transmit )( const char *text ) )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
     ThreadINT_Configure
 -------------------------------------------------------------------------------------------------*/
 void ThreadINT_Configure( LCD *device, void ( *deepstop )( void ) )
@@ -163,12 +195,20 @@ uint32 LCD_Initialize( LCD *device )
     return RIIC_RESULT_OK;
 }
 
-uint32 LCD_Transmit( LCD *device, uint8 row, const char *text )
+uint32 LCD_Cprintf( LCD *device , uint8 row , uint8 column , const char *text , ... )
 {
-    assert( device == &configuredLcd && row == 0U );
-    assert( strcmp( text, "MinepyonRT" ) == 0 && configurationStep == 10U );
+    assert( device == &configuredLcd && row == 0U && column == 0U );
+    assert( strcmp( text , "MinepyonRT" ) == 0 && configurationStep == 11U );
     startupLabels++;
     return RIIC_RESULT_OK;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Kernel_Debug
+-------------------------------------------------------------------------------------------------*/
+void Kernel_Debug( void )
+{
+    assert( 0 );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -278,8 +318,8 @@ void LED_Constructor( LED *this, uint8 channel, uint8 pin )
 -------------------------------------------------------------------------------------------------*/
 void TAUJ_Constructor( TAUJ *this, uint8 unit, uint8 channel )
 {
-    assert( unit == 0U && channel == 3U );
-    this->baseAddress = 0UL;
+    assert( ( unit == 0U && channel == 3U ) || ( unit == 3U && channel == 0U ) );
+    this->base = 0UL;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -287,8 +327,48 @@ void TAUJ_Constructor( TAUJ *this, uint8 unit, uint8 channel )
 -------------------------------------------------------------------------------------------------*/
 void TAUJ_Initialize( TAUJ * this, uint64 periodMs )
 {
-    assert( this == &kernelProfiler.timer );
-    configuredPeriod = periodMs;
+    if ( this == &kernelProfiler.timer )
+    {
+        configuredPeriod = periodMs;
+    }
+    else
+    {
+        assert( this == &kernelProfiler.timingTimer && periodMs == 1U );
+    }
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TAUJ_StartInput
+-------------------------------------------------------------------------------------------------*/
+void TAUJ_StartInput( TAUJ *this )
+{
+    assert( this == &kernelProfiler.timingTimer );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TAUJ_GetCounter
+-------------------------------------------------------------------------------------------------*/
+uint32 TAUJ_GetCounter( TAUJ *this )
+{
+    assert( this == &kernelProfiler.timingTimer );
+    return timingCounter;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TAUJ_WaitUs
+-------------------------------------------------------------------------------------------------*/
+uint8 TAUJ_WaitUs( TAUJ *this, uint32 us )
+{
+    assert( this == &kernelProfiler.timingTimer && us != 0U );
+    return 1U;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TAUJ_SetReload
+-------------------------------------------------------------------------------------------------*/
+void TAUJ_SetReload( TAUJ *this, uint32 reload )
+{
+    assert( this == &kernelProfiler.timingTimer && reload == 0xFFFFFFFFUL );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -311,6 +391,10 @@ void TAUJ_Start( TAUJ * this )
 -------------------------------------------------------------------------------------------------*/
 void TAUJ_Stop( TAUJ * this )
 {
+    if ( this == &kernelProfiler.timingTimer )
+    {
+        return;
+    }
     assert( this == &kernelProfiler.timer );
     assert( timerRunning == 1U );
     timerRunning = 0U;
@@ -407,7 +491,8 @@ int main( void )
     startupConfigure = 1U;
     Kernel_Constructor( & constructorEvent );
     startupConfigure = 0U;
-    assert( configurationStep == 10U && kernelProfiler.transmit == TestTransmit );
+    assert( configurationStep == 11U && kernelProfiler.transmit == TestTransmit );
+    assert( kernelProfiler.report == ThreadENC_Report );
     assert( kernelSerial == &serial && kernelLcdBus == &riic );
     assert( threadCount == 2U );
     assert( startupLabels == 0U );
@@ -447,17 +532,24 @@ int main( void )
     assert( timerRunning == 1U && starts == 4U );
     for ( i = 0U; i < 10U; i ++ )
     {
+        timingCounter -= 100U;
         KernelTick( &frame );
     }
     assert( starts == 4U && stops == 3U && timerRunning == 1U );
-    assert( kernelProfiler.samples[ 0 ] == 10U && kernelProfiler.total == 10U );
+    assert( kernelProfiler.elapsed[ 2 ] == 1000U );
     ExeThread->state = THREAD_FINISHED;
     Kernel_RemoveCurrentThread( );
+    for ( i = 0U; i < 2U; i++ )
+    {
+        threads[ i ].state = THREAD_FINISHED;
+        Kernel_RemoveReadyThread( &threads[ i ] );
+    }
     KernelSchedule( &frame );
     assert( ExeThread == &idleThread );
     assert( starts == 4U && stops == 3U && timerRunning == 1U );
+    timingCounter -= 100U;
     KernelTick( &frame );
-    assert( kernelProfiler.samples[ PROFILER_IDLE_INDEX ] == 1U && kernelProfiler.total == 11U );
+    assert( kernelProfiler.elapsed[ PROFILER_IDLE_INDEX ] == 100U );
     exitOnStop = 1U;
     if ( setjmp( failJump ) == 0 )
     {
@@ -468,8 +560,8 @@ int main( void )
 
     exitOnStop = 0U;
     Kernel_Constructor( & constructorEvent );
-    assert( kernelProfiler.total == 0U && kernelProfiler.samples[ 0 ] == 0U &&
-            kernelProfiler.samples[ PROFILER_IDLE_INDEX ] == 0U );
+    assert( kernelProfiler.elapsed[ 0 ] == 0U &&
+            kernelProfiler.elapsed[ PROFILER_IDLE_INDEX ] == 0U );
     assert( Kernel_CreateThread( TestThread, KERNEL_PRIORITY_LEVELS, "TestThread" ) == KERNEL_INVALID );
     assert( Kernel_CreateThread( TestThread, 0U, "TestThread" ) == KERNEL_OK );
     assert( Kernel_CreateThread( TestThread, 1U, "TestThread" ) == KERNEL_OK );

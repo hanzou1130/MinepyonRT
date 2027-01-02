@@ -179,8 +179,8 @@ uint8 Kernel_IsThreadContext( void )
 -------------------------------------------------------------------------------------------------*/
 void Kernel_EventInit( Kernel_Event * event )
 {
-    event->waitersHead = NULL;
-    event->waitersTail = NULL;
+    event->waiters.base.head = NULL;
+    event->waiters.base.tail = NULL;
     event->signaled = 0U;
 }
 
@@ -189,7 +189,7 @@ void Kernel_EventInit( Kernel_Event * event )
 -------------------------------------------------------------------------------------------------*/
 uint32 Kernel_EventReset( Kernel_Event * event )
 {
-    assert( event != NULL && event->waitersHead == NULL );
+    assert( event != NULL && event->waiters.base.head == NULL );
     event->signaled = 0U;
     return KERNEL_OK;
 }

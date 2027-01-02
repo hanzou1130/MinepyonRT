@@ -440,8 +440,8 @@ void CAN_Constructor( CAN *this , uint8 channel , const CAN_Pins *pins )
         }
     }
     this->pins = *pins;
-    this->transmitMutex.owner = NULL;
-    this->receiveMutex.owner = NULL;
+    Mutex_Constructor( &this->transmitMutex );
+    Mutex_Constructor( &this->receiveMutex );
     Kernel_EventInit( &this->transmitEvent );
     Kernel_EventInit( &this->receiveEvent );
     this->fault = CAN_RESULT_NOT_READY;

@@ -69,7 +69,7 @@ typedef struct
 
 typedef struct
 {
-    uintptr baseAddress;
+    uintptr base;
     CSIH_Pins pins;
     PORT sck;
     PORT so;

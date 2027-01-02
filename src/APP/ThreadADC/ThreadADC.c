@@ -90,7 +90,7 @@ void ThreadADC( void )
     for ( ; ; )
     {
         ThreadADC_Measure( );
-        LCD_Cprintf( threadAdcDisplay, 2U, 0U, "ADC: %03d", threadAdcValue );
+        LCD_Cprintf( threadAdcDisplay, 2U, 0U, "ADC: %04d", threadAdcValue );
         Kernel_Wait( THREAD_ADC_INTERVAL_TICKS );
     }
 }

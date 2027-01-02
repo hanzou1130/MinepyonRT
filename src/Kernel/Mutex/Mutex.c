@@ -3,107 +3,92 @@
 -------------------------------------------------------------------------------------------------*/
 #include <stddef.h>
 #include "type.h"
-#include "Kernel.h"
-#include "Kernel_Internal.h"
+#include "CriticalPort.h"
 #include "Mutex.h"
-#include "MtxQueue.h"
+#include "MutexBackend.h"
+
+/*-------------------------------------------------------------------------------------------------
+    object
+-------------------------------------------------------------------------------------------------*/
+static const MutexBackend *mutexBackend;
+static uint8 standaloneOwner;
+static uint32 standaloneOwned;
+
+/*-------------------------------------------------------------------------------------------------
+    Mutex_Constructor
+-------------------------------------------------------------------------------------------------*/
+void Mutex_Constructor( Mutex *mutex )
+{
+    mutex->owner = NULL;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    Mutex_InstallBackend
+-------------------------------------------------------------------------------------------------*/
+uint32 Mutex_InstallBackend( const MutexBackend *backend )
+{
+    uint32 psw = CriticalPort_Enter( );
+
+    if ( mutexBackend == backend )
+    {
+        CriticalPort_Leave( psw );
+        return MUTEX_OK;
+    }
+    if ( ( mutexBackend != NULL )
+         || ( standaloneOwned != 0U ) )
+    {
+        CriticalPort_Leave( psw );
+        return MUTEX_INVALID;
+    }
+    mutexBackend = backend;
+    CriticalPort_Leave( psw );
+    return MUTEX_OK;
+}
 
 /*-------------------------------------------------------------------------------------------------
     MutexLock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexLock( Mutex * mutex )
+uint32 MutexLock( Mutex *mutex )
 {
-    TCB    *owner;
-    TCB    *thread;
-    uint32  psw;
+    uint32 psw = CriticalPort_Enter( );
+    const MutexBackend *backend = mutexBackend;
 
-    psw = Kernel_DI( );
-    if ( Kernel_InternalRunning( ) == 0U )
+    if ( backend != NULL )
     {
-        if ( mutex->owner != NULL )
-        {
-            Kernel_EI( );
-            return KERNEL_INVALID;
-        }
-        thread = Kernel_InternalBootThread( );
-        mutex->owner = thread;
-        MtxQueue_Acquire( thread );
-        Kernel_EI( );
-        return KERNEL_OK;
+        CriticalPort_Leave( psw );
+        return backend->lock( mutex );
     }
-    thread = Kernel_InternalExeThread( );
-    if ( ( Kernel_WereInterruptsDisabled( psw ) != 0U )
-         || ( thread == NULL )
-         || ( thread == Kernel_InternalIdleThread( ) ) )
+    if ( mutex->owner != NULL )
     {
-        Kernel_EI( );
-        return KERNEL_INVALID;
+        CriticalPort_Leave( psw );
+        return MUTEX_INVALID;
     }
-    for ( owner = mutex->owner ; owner != NULL ;
-          owner = owner->waitingMutex == NULL ? NULL : owner->waitingMutex->owner )
-    {
-        if ( owner == thread )
-        {
-            Kernel_EI( );
-            return KERNEL_INVALID;
-        }
-    }
-    if ( mutex->owner == NULL )
-    {
-        mutex->owner = thread;
-        MtxQueue_Acquire( thread );
-        Kernel_EI( );
-        return KERNEL_OK;
-    }
-
-    if ( MtxQueue_Wait( mutex, thread ) != KERNEL_OK )
-    {
-        Kernel_EI( );
-        return KERNEL_FULL;
-    }
-    Kernel_Yield( );
-
-    return KERNEL_OK;
+    mutex->owner = &standaloneOwner;
+    standaloneOwned++;
+    CriticalPort_Leave( psw );
+    return MUTEX_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     MutexUnlock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexUnlock( Mutex * mutex )
+uint32 MutexUnlock( Mutex *mutex )
 {
-    TCB * thread;
-    uint32 psw;
+    uint32 psw = CriticalPort_Enter( );
+    const MutexBackend *backend = mutexBackend;
 
-    psw = Kernel_DI( );
-    if ( Kernel_InternalRunning( ) == 0U )
+    if ( backend != NULL )
     {
-        thread = Kernel_InternalBootThread( );
-        if ( mutex->owner != thread )
-        {
-            Kernel_EI( );
-            return KERNEL_INVALID;
-        }
-        MtxQueue_Release( mutex, thread );
-        Kernel_EI( );
-        return KERNEL_OK;
+        CriticalPort_Leave( psw );
+        return backend->unlock( mutex );
     }
-    thread = Kernel_InternalExeThread( );
-    if ( ( Kernel_WereInterruptsDisabled( psw ) != 0U )
-         || ( thread == NULL )
-         || ( thread == Kernel_InternalIdleThread( ) )
-         || ( mutex->owner != thread ) )
+    if ( mutex->owner != &standaloneOwner )
     {
-        Kernel_EI( );
-        return KERNEL_INVALID;
+        CriticalPort_Leave( psw );
+        return MUTEX_INVALID;
     }
-    MtxQueue_Release( mutex, thread );
-    if ( Kernel_Dispatcher( ) != thread )
-    {
-        Kernel_Yield( );
-    }
-    else
-    {
-        Kernel_EI( );
-    }
-    return KERNEL_OK;
+    mutex->owner = NULL;
+    standaloneOwned--;
+    CriticalPort_Leave( psw );
+    return MUTEX_OK;
 }

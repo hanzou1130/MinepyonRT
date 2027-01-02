@@ -34,16 +34,15 @@
    InitConfig is only for a new or destroyed object; construct and initialize
    before other operations. SetMode requires the channel to be stopped.
    SetReload writes the data register; capture modes may ignore writes.
-   Callbacks run in interrupt context and follow ICU callback restrictions.
+   Callbacks are registered directly with ICU and run in interrupt context.
    Stop masks the interrupt; Start reenables it when a callback is registered.
-   Operation failures invoke Kernel_Fail and do not return. */
+   Start clears the overflow flag; subsequent updates follow the selected mode.
+   Operation failures invoke Kernel_Fail and do not return, except WaitUs. */
 typedef struct
 {
-    uint32 baseAddress;
+    uint32 base;
     uint8 unit;
     uint8 channel;
-    ICU_CCALLBACK callback;
-    void *context;
 } TAUJ;
 
 /*-------------------------------------------------------------------------------------------------
@@ -54,13 +53,23 @@ void        TAUJ_Constructor( TAUJ *this, uint8 unit, uint8 channel );
 void        TAUJ_Destructor ( TAUJ *this );
 void        TAUJ_Initialize ( TAUJ *this, uint64 periodMs );
 void        TAUJ_Start      ( TAUJ *this );
+void        TAUJ_StartInput ( TAUJ *this );
+/* Capture the high-level pulse width using CK2. The capture interrupt is
+   generated at the falling edge. */
+void        TAUJ_ConfigureHighCapture( TAUJ *this );
+/* Interval timer whose first interrupt occurs after the requested period. */
+void        TAUJ_InitializeTimeout( TAUJ *this , uint64 periodMs );
 void        TAUJ_Stop       ( TAUJ *this );
 uint32      TAUJ_GetCounter ( TAUJ *this );
 uint32      TAUJ_GetReload  ( TAUJ *this );
+/* Running TAUJ_Initialize periodic down-counter with its prescaler unchanged.
+   The delay plus one tick must be shorter than the period. Disables maskable
+   interrupts during the wait; other interruptions must be shorter than one
+   period. Returns 1 on success, 0 on timeout. */
+uint8       TAUJ_WaitUs     ( TAUJ *this, uint32 us );
 void        TAUJ_SetReload  ( TAUJ *this, uint32 reload );
 void        TAUJ_SetMode    ( TAUJ *this, uint16 cmor, uint8 cmur );
 uint8       TAUJ_IsRunning  ( TAUJ *this );
 void        TAUJ_SetCallback( TAUJ *this, ICU_CCALLBACK callback, void *context );
-void        TAUJ_HandleInterrupt( TAUJ *this );
 
 #endif

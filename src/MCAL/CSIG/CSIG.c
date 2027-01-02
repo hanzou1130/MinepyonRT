@@ -272,7 +272,7 @@ void CSIG_Constructor( CSIG *this , const CSIG_Pins *pins )
         return;
     }
     this->pins = *pins;
-    this->mutex.owner = NULL;
+    Mutex_Constructor( &this->mutex );
     Kernel_EventInit( &this->event );
     this->transmit = NULL;
     this->receive = NULL;

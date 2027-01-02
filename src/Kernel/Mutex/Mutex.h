@@ -9,23 +9,30 @@
 /*-------------------------------------------------------------------------------------------------
     Mutex
 -------------------------------------------------------------------------------------------------*/
-struct _TCB;
 typedef struct Mutex
 {
-    struct _TCB * owner;
+    void *owner;
 } Mutex;
+
+enum
+{
+    MUTEX_OK ,
+    MUTEX_INVALID ,
+    MUTEX_FULL
+};
 
 /*-------------------------------------------------------------------------------------------------
     Mutex_API
 -------------------------------------------------------------------------------------------------*/
-/* The mutex pointer must be valid. Initialize before use; do not call from
-   interrupts or with thread interrupts disabled.
-   Mutexes are non-recursive and require release before thread return or kernel start.
-   A mutex must remain at the same address while owned or while waiters exist.
-   MtxQueue manages waiters, ownership accounting and priority inheritance.
-   Contention can return KERNEL_FULL if its shared static queue pool is full. */
+/* Initialize with MUTEX_INITIALIZER or Mutex_Constructor before use; do not
+   reconstruct an owned mutex. Mutexes are non-recursive and must remain at
+   the same address while owned. In standalone mode MutexLock returns
+   MUTEX_INVALID when busy; the caller must handle contention. Only the owner
+   may unlock. FE-level interrupts must not access shared mutexes. With the
+   kernel installed, mutex use from interrupts is unsupported. */
 #define MUTEX_INITIALIZER { 0 }
 
+void   Mutex_Constructor( Mutex *mutex );
 uint32 MutexLock  ( Mutex * mutex );
 uint32 MutexUnlock( Mutex * mutex );
 

@@ -1,4 +1,12 @@
 /*-------------------------------------------------------------------------------------------------
+    LAYER   :   MCAL
+    FILE    :   TAUJ.c
+    CPU     :   RH850F1KMS-1
+    RTOS    :   MinepyonRT
+    Overview:   TAUJ Driver
+-------------------------------------------------------------------------------------------------*/
+
+/*-------------------------------------------------------------------------------------------------
     include
 -------------------------------------------------------------------------------------------------*/
 #include    <stddef.h>
@@ -19,28 +27,31 @@
 #define TAUJ_WAIT_LIMIT     100000UL
 #define TAUJ_AWO_TICKS_PER_MS   1000UL
 #define TAUJ_PERI_TICKS_PER_MS  5000UL
+#define TAUJ_HIGH_CAPTURE_MODE  0x820CU
+#define TAUJ_HIGH_CAPTURE_EDGE  3U
+#define TAUJ_TIMEOUT_MODE       0x8000U
 #define CLOCK_WRITE_COMMAND 0x000000A5UL
 #define CLOCK_MAIN_OSC      0x00000002UL
 #define CLOCK_DIVIDE_ONE    0x00000001UL
 
-#define TAUJ_CDR    REG32( base + ( uint32 )this->channel * 4UL )
-#define TAUJ_CNT    REG32( base + 0x10UL + ( uint32 )this->channel * 4UL )
-#define TAUJ_CMUR   REG8 ( base + 0x20UL + ( uint32 )this->channel * 4UL )
-#define TAUJ_CSC    REG8 ( base + 0x40UL + ( uint32 )this->channel * 4UL )
-#define TAUJ_TE     REG8 ( base + 0x50UL )
-#define TAUJ_TS     REG8 ( base + 0x54UL )
-#define TAUJ_TT     REG8 ( base + 0x58UL )
-#define TAUJ_TO     REG8 ( base + 0x5CUL )
-#define TAUJ_TOE    REG8 ( base + 0x60UL )
-#define TAUJ_TOL    REG8 ( base + 0x64UL )
-#define TAUJ_CMOR   REG16( base + 0x80UL + ( uint32 )this->channel * 4UL )
-#define TAUJ_TPS    REG16( base + 0x90UL )
-#define TAUJ_TOM    REG8 ( base + 0x98UL )
-#define TAUJ_TOC    REG8 ( base + 0x9CUL )
-#define TAUJ_RDE    REG8 ( base + 0xA0UL )
-#define TAUJ_RDM    REG8 ( base + 0xA4UL )
+#define TAUJ_CDR( timer )    REG32( ( timer )->base + ( uint32 )( timer )->channel * 4UL )
+#define TAUJ_CNT( timer )    REG32( ( timer )->base + 0x10UL + ( uint32 )( timer )->channel * 4UL )
+#define TAUJ_CMUR( timer )   REG8 ( ( timer )->base + 0x20UL + ( uint32 )( timer )->channel * 4UL )
+#define TAUJ_CSC( timer )    REG8 ( ( timer )->base + 0x40UL + ( uint32 )( timer )->channel * 4UL )
+#define TAUJ_TE( timer )     REG8 ( ( timer )->base + 0x50UL )
+#define TAUJ_TS( timer )     REG8 ( ( timer )->base + 0x54UL )
+#define TAUJ_TT( timer )     REG8 ( ( timer )->base + 0x58UL )
+#define TAUJ_TO( timer )     REG8 ( ( timer )->base + 0x5CUL )
+#define TAUJ_TOE( timer )    REG8 ( ( timer )->base + 0x60UL )
+#define TAUJ_TOL( timer )    REG8 ( ( timer )->base + 0x64UL )
+#define TAUJ_CMOR( timer )   REG16( ( timer )->base + 0x80UL + ( uint32 )( timer )->channel * 4UL )
+#define TAUJ_TPS( timer )    REG16( ( timer )->base + 0x90UL )
+#define TAUJ_TOM( timer )    REG8 ( ( timer )->base + 0x98UL )
+#define TAUJ_TOC( timer )    REG8 ( ( timer )->base + 0x9CUL )
+#define TAUJ_RDE( timer )    REG8 ( ( timer )->base + 0xA0UL )
+#define TAUJ_RDM( timer )    REG8 ( ( timer )->base + 0xA4UL )
 #define TAUJ2_TE    REG8 ( TAUJ2_BASE + 0x50UL )
-#define TAUJ_EIC    REG16( 0xFFFFB000UL + ( ( uint32 )interruptBase[ this->unit ] + this->channel ) * 2UL )
+#define TAUJ_EIC( timer )    REG16( 0xFFFFB000UL + ( ( uint32 )interruptBase[ ( timer )->unit ] + ( timer )->channel ) * 2UL )
 
 #define CLOCK_PROTCMD REG32( 0xFFF80000UL )
 #define CLOCK_PROTS   REG32( 0xFFF80004UL )
@@ -56,6 +67,7 @@ static const uint32 unitBase[ TAUJ_UNIT_COUNT ] =
 {
     TAUJ0_BASE, TAUJ1_BASE, TAUJ2_BASE, TAUJ3_BASE
 };
+
 static const uint16 interruptBase[ TAUJ_UNIT_COUNT ] =
 {
     80U, 168U, 277U, 281U
@@ -91,51 +103,33 @@ static uint8 TAUJ_WriteClock( volatile uint32 *control, volatile uint32 *active,
 -------------------------------------------------------------------------------------------------*/
 void TAUJ_InitConfig( TAUJ *this )
 {
-    this->baseAddress   = 0UL;
+    this->base          = 0UL;
     this->unit          = 0U;
     this->channel       = 0U;
-    this->callback      = NULL;
-    this->context       = NULL;
 }
 
 /*-------------------------------------------------------------------------------------------------
     TAUJ_Constructor
 -------------------------------------------------------------------------------------------------*/
-void TAUJ_Constructor( TAUJ *this, uint8 unit, uint8 channel )
+void    TAUJ_Constructor( TAUJ *this , uint8 unit , uint8 channel )
 {
     TAUJ_InitConfig( this );
-    if ( ( unit < TAUJ_UNIT_COUNT )
-         && ( channel < TAUJ_CHANNEL_COUNT ) )
-    {
-        this->baseAddress   = unitBase[ unit ];
-        this->unit          = unit;
-        this->channel       = channel;
-    }
+    this->base          = unitBase[ unit ];
+    this->unit          = unit;
+    this->channel       = channel;
 }
 
 /*-------------------------------------------------------------------------------------------------
     TAUJ_Destructor
 -------------------------------------------------------------------------------------------------*/
-void TAUJ_Destructor( TAUJ *this )
+void    TAUJ_Destructor ( TAUJ *this )
 {
     uint16 interruptChannel;
 
-    if ( this->baseAddress == 0UL )
-    {
-        Kernel_Fail( );
-        return;
-    }
     interruptChannel = ( uint16 )( interruptBase[ this->unit ] + this->channel );
-    if ( ICU_Disable( interruptChannel ) != ICU_RESULT_OK )
-    {
-        return;
-    }
+    ICU_Disable( interruptChannel );
     TAUJ_Stop( this );
-    if ( ( this->callback != NULL )
-         && ( ICU_SetCallback( interruptChannel, NULL, NULL ) != ICU_RESULT_OK ) )
-    {
-        return;
-    }
+    ICU_SetCallback( interruptChannel, NULL, NULL );
     TAUJ_InitConfig( this );
 }
 
@@ -144,15 +138,9 @@ void TAUJ_Destructor( TAUJ *this )
 -------------------------------------------------------------------------------------------------*/
 void TAUJ_Initialize( TAUJ *this, uint64 periodMs )
 {
-    uint32 base;
     uint32 ticksPerMs;
     uint8 mask;
 
-    if ( this->baseAddress == 0UL )
-    {
-        Kernel_Fail( );
-        return;
-    }
     ticksPerMs = ( this->unit & 1U ) == 0U ? TAUJ_AWO_TICKS_PER_MS : TAUJ_PERI_TICKS_PER_MS;
     if ( ( periodMs == 0ULL )
          || ( periodMs > ( 0x100000000ULL / ticksPerMs ) ) )
@@ -160,9 +148,8 @@ void TAUJ_Initialize( TAUJ *this, uint64 periodMs )
         Kernel_Fail( );
         return;
     }
-    base = this->baseAddress;
     mask = ( uint8 )( 1U << this->channel );
-    if ( ( ( TAUJ_TE & 0x0FU ) != 0U )
+    if ( ( ( TAUJ_TE( this ) & 0x0FU ) != 0U )
          || ( ( ( this->unit & 1U ) == 0U )
              && ( ( REG8( TAUJ0_BASE + 0x50UL ) & 0x0FU ) != 0U ) )
          || ( ( ( this->unit & 1U ) == 0U )
@@ -186,57 +173,55 @@ void TAUJ_Initialize( TAUJ *this, uint64 periodMs )
         }
     }
 
-    TAUJ_EIC = ( uint16 )( TAUJ_EIC | 0x0080U );
-    TAUJ_TOE = ( uint8 )( TAUJ_TOE & ~mask );
-    TAUJ_TO = ( uint8 )( TAUJ_TO & ~mask );
-    TAUJ_TPS = ( uint16 )( ( TAUJ_TPS & 0xF0FFU ) | 0x0400U );
-    TAUJ_CMOR = 0x8001U;
-    TAUJ_CMUR = 0U;
-    TAUJ_CDR = ( uint32 )( periodMs * ticksPerMs - 1ULL );
-    TAUJ_TOM = ( uint8 )( TAUJ_TOM & ~mask );
-    TAUJ_TOC = ( uint8 )( TAUJ_TOC & ~mask );
-    TAUJ_TOL = ( uint8 )( TAUJ_TOL & ~mask );
-    TAUJ_RDE = ( uint8 )( TAUJ_RDE & ~mask );
-    TAUJ_RDM = ( uint8 )( TAUJ_RDM & ~mask );
+    TAUJ_EIC( this ) = ( uint16 )( TAUJ_EIC( this ) | 0x0080U );
+    TAUJ_TOE( this ) = ( uint8 )( TAUJ_TOE( this ) & ~mask );
+    TAUJ_TO( this ) = ( uint8 )( TAUJ_TO( this ) & ~mask );
+    TAUJ_TPS( this ) = ( uint16 )( ( TAUJ_TPS( this ) & 0xF0FFU ) | 0x0400U );
+    TAUJ_CMOR( this ) = 0x8001U;
+    TAUJ_CMUR( this ) = 0U;
+    TAUJ_CDR( this ) = ( uint32 )( periodMs * ticksPerMs - 1ULL );
+    TAUJ_TOM( this ) = ( uint8 )( TAUJ_TOM( this ) & ~mask );
+    TAUJ_TOC( this ) = ( uint8 )( TAUJ_TOC( this ) & ~mask );
+    TAUJ_TOL( this ) = ( uint8 )( TAUJ_TOL( this ) & ~mask );
+    TAUJ_RDE( this ) = ( uint8 )( TAUJ_RDE( this ) & ~mask );
+    TAUJ_RDM( this ) = ( uint8 )( TAUJ_RDM( this ) & ~mask );
 }
 
 /*-------------------------------------------------------------------------------------------------
-    TAUJ_Start
+    TAUJ_StartChannel
 -------------------------------------------------------------------------------------------------*/
-void TAUJ_Start( TAUJ *this )
+static void TAUJ_StartChannel( TAUJ *this, uint8 output )
 {
-    uint32 base;
     uint32 wait;
     uint8 mask;
+    uint16 interruptChannel;
 
-    if ( this->baseAddress == 0UL )
-    {
-        Kernel_Fail( );
-        return;
-    }
-    base = this->baseAddress;
     mask = ( uint8 )( 1U << this->channel );
-    if ( ( TAUJ_TE & mask ) != 0U )
+    if ( ( TAUJ_TE( this ) & mask ) != 0U )
     {
         Kernel_Fail( );
         return;
     }
-    if ( this->callback != NULL )
+    interruptChannel = ( uint16 )( interruptBase[ this->unit ] + this->channel );
+    if ( ICU_IsRegistered( interruptChannel ) != 0U )
     {
-        uint16 interruptChannel = ( uint16 )( interruptBase[ this->unit ] + this->channel );
-
-        if ( ( ICU_ClrRF( interruptChannel ) != ICU_RESULT_OK )
-             || ( ICU_Enable( interruptChannel ) != ICU_RESULT_OK ) )
-        {
-            return;
-        }
+        ICU_ClrRF( interruptChannel );
+        ICU_Enable( interruptChannel );
     }
-    TAUJ_TO = ( uint8 )( TAUJ_TO & ~mask );
-    TAUJ_TOE = ( uint8 )( TAUJ_TOE | mask );
-    TAUJ_TS = mask;
+    TAUJ_TO( this ) = ( uint8 )( TAUJ_TO( this ) & ~mask );
+    if ( output != 0U )
+    {
+        TAUJ_TOE( this ) = ( uint8 )( TAUJ_TOE( this ) | mask );
+    }
+    else
+    {
+        TAUJ_TOE( this ) = ( uint8 )( TAUJ_TOE( this ) & ~mask );
+    }
+    TAUJ_CSC( this ) = 1U;
+    TAUJ_TS( this ) = mask;
     for ( wait = 0UL ; wait < TAUJ_WAIT_LIMIT ; wait ++ )
     {
-        if ( ( TAUJ_TE & mask ) != 0U )
+        if ( ( TAUJ_TE( this ) & mask ) != 0U )
         {
             return;
         }
@@ -245,19 +230,44 @@ void TAUJ_Start( TAUJ *this )
 }
 
 /*-------------------------------------------------------------------------------------------------
+    TAUJ_Start
+-------------------------------------------------------------------------------------------------*/
+void TAUJ_Start( TAUJ *this )
+{
+    TAUJ_StartChannel( this, 1U );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TAUJ_StartInput
+-------------------------------------------------------------------------------------------------*/
+void TAUJ_StartInput( TAUJ *this )
+{
+    TAUJ_StartChannel( this, 0U );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TAUJ_ConfigureHighCapture
+-------------------------------------------------------------------------------------------------*/
+void TAUJ_ConfigureHighCapture( TAUJ *this )
+{
+    TAUJ_SetMode( this , TAUJ_HIGH_CAPTURE_MODE , TAUJ_HIGH_CAPTURE_EDGE );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TAUJ_InitializeTimeout
+-------------------------------------------------------------------------------------------------*/
+void TAUJ_InitializeTimeout( TAUJ *this , uint64 periodMs )
+{
+    TAUJ_Initialize( this , periodMs );
+    TAUJ_SetMode( this , TAUJ_TIMEOUT_MODE , 0U );
+}
+
+/*-------------------------------------------------------------------------------------------------
     TAUJ_GetCounter
 -------------------------------------------------------------------------------------------------*/
 uint32 TAUJ_GetCounter( TAUJ *this )
 {
-    uint32 base;
-
-    if ( this->baseAddress == 0UL )
-    {
-        Kernel_Fail( );
-        return 0UL;
-    }
-    base = this->baseAddress;
-    return TAUJ_CNT;
+    return TAUJ_CNT( this );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -265,15 +275,47 @@ uint32 TAUJ_GetCounter( TAUJ *this )
 -------------------------------------------------------------------------------------------------*/
 uint32 TAUJ_GetReload( TAUJ *this )
 {
-    uint32 base;
+    return TAUJ_CDR( this );
+}
 
-    if ( this->baseAddress == 0UL )
+/*-------------------------------------------------------------------------------------------------
+    TAUJ_WaitUs
+-------------------------------------------------------------------------------------------------*/
+uint8 TAUJ_WaitUs( TAUJ *this, uint32 us )
+{
+    uint32 reload;
+    uint32 ticks;
+    uint32 start;
+    uint32 current;
+    uint32 wait;
+
+    Kernel_DI( );
+    reload = TAUJ_CDR( this );
+    ticks = us * ( ( this->unit & 1U ) == 0U ? 1UL : 5UL ) + 1UL;
+    for ( wait = 0UL; wait < TAUJ_WAIT_LIMIT; wait++ )
     {
-        Kernel_Fail( );
-        return 0UL;
+        start = TAUJ_CNT( this );
+        if ( start <= reload )
+        {
+            break;
+        }
     }
-    base = this->baseAddress;
-    return TAUJ_CDR;
+    if ( wait == TAUJ_WAIT_LIMIT )
+    {
+        Kernel_EI( );
+        return 0U;
+    }
+    for ( wait = 0UL; wait < TAUJ_WAIT_LIMIT; wait++ )
+    {
+        current = TAUJ_CNT( this );
+        if ( ( ( start >= current ) ? start - current : start + ( reload - current ) + 1UL ) >= ticks )
+        {
+            Kernel_EI( );
+            return 1U;
+        }
+    }
+    Kernel_EI( );
+    return 0U;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -281,15 +323,7 @@ uint32 TAUJ_GetReload( TAUJ *this )
 -------------------------------------------------------------------------------------------------*/
 void TAUJ_SetReload( TAUJ *this, uint32 reload )
 {
-    uint32 base;
-
-    if ( this->baseAddress == 0UL )
-    {
-        Kernel_Fail( );
-        return;
-    }
-    base = this->baseAddress;
-    TAUJ_CDR = reload;
+    TAUJ_CDR( this ) = reload;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -297,23 +331,16 @@ void TAUJ_SetReload( TAUJ *this, uint32 reload )
 -------------------------------------------------------------------------------------------------*/
 void TAUJ_SetMode( TAUJ *this, uint16 cmor, uint8 cmur )
 {
-    uint32 base;
     uint8 mask;
 
-    if ( this->baseAddress == 0UL )
-    {
-        Kernel_Fail( );
-        return;
-    }
-    base = this->baseAddress;
     mask = ( uint8 )( 1U << this->channel );
-    if ( ( TAUJ_TE & mask ) != 0U )
+    if ( ( TAUJ_TE( this ) & mask ) != 0U )
     {
         Kernel_Fail( );
         return;
     }
-    TAUJ_CMOR = cmor;
-    TAUJ_CMUR = cmur;
+    TAUJ_CMOR( this ) = cmor;
+    TAUJ_CMUR( this ) = cmur;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -321,37 +348,7 @@ void TAUJ_SetMode( TAUJ *this, uint16 cmor, uint8 cmur )
 -------------------------------------------------------------------------------------------------*/
 uint8 TAUJ_IsRunning( TAUJ *this )
 {
-    uint32 base;
-
-    if ( this->baseAddress == 0UL )
-    {
-        Kernel_Fail( );
-        return 0U;
-    }
-    base = this->baseAddress;
-    return ( uint8 )( ( TAUJ_TE & ( uint8 )( 1U << this->channel ) ) != 0U );
-}
-
-/*-------------------------------------------------------------------------------------------------
-    TAUJ_HandleInterrupt
--------------------------------------------------------------------------------------------------*/
-void TAUJ_HandleInterrupt( TAUJ *this )
-{
-    uint32 base = this->baseAddress;
-
-    TAUJ_CSC = 1U;
-    if ( this->callback != NULL )
-    {
-        this->callback( this->context );
-    }
-}
-
-/*-------------------------------------------------------------------------------------------------
-    TAUJ_IrqDispatch
--------------------------------------------------------------------------------------------------*/
-static void TAUJ_IrqDispatch( void *context )
-{
-    TAUJ_HandleInterrupt( context );
+    return ( uint8 )( ( TAUJ_TE( this ) & ( uint8 )( 1U << this->channel ) ) != 0U );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -361,34 +358,18 @@ void TAUJ_SetCallback( TAUJ *this, ICU_CCALLBACK callback, void *context )
 {
     uint16 interruptChannel;
 
-    if ( this->baseAddress == 0UL )
-    {
-        Kernel_Fail( );
-        return;
-    }
     interruptChannel = ( uint16 )( interruptBase[ this->unit ] + this->channel );
     Kernel_DI( );
-    if ( ( ICU_Disable( interruptChannel ) != ICU_RESULT_OK )
-         || ( ICU_ClrRF( interruptChannel ) != ICU_RESULT_OK ) )
-    {
-        Kernel_EI( );
-        return;
-    }
-    this->callback = callback;
-    this->context = context;
+    ICU_Disable( interruptChannel );
+    ICU_ClrRF( interruptChannel );
     if ( callback == NULL )
     {
-        if ( ICU_SetCallback( interruptChannel, NULL, NULL ) != ICU_RESULT_OK )
-        {
-            Kernel_EI( );
-            return;
-        }
+        context = NULL;
     }
-    else if ( ( ICU_SetCallback( interruptChannel, TAUJ_IrqDispatch, this ) != ICU_RESULT_OK )
-              || ( ICU_Enable( interruptChannel ) != ICU_RESULT_OK ) )
+    ICU_SetCallback( interruptChannel , callback , context );
+    if ( callback != NULL )
     {
-        Kernel_EI( );
-        return;
+        ICU_Enable( interruptChannel );
     }
     Kernel_EI( );
 }
@@ -398,25 +379,18 @@ void TAUJ_SetCallback( TAUJ *this, ICU_CCALLBACK callback, void *context )
 -------------------------------------------------------------------------------------------------*/
 void TAUJ_Stop( TAUJ *this )
 {
-    uint32 base;
     uint32 wait;
     uint8 mask;
 
-    if ( this->baseAddress == 0UL )
-    {
-        Kernel_Fail( );
-        return;
-    }
-    base = this->baseAddress;
     mask = ( uint8 )( 1U << this->channel );
-    TAUJ_TOE = ( uint8 )( TAUJ_TOE & ~mask );
-    TAUJ_TO = ( uint8 )( TAUJ_TO & ~mask );
-    TAUJ_TT = mask;
+    TAUJ_TOE( this ) = ( uint8 )( TAUJ_TOE( this ) & ~mask );
+    TAUJ_TO( this ) = ( uint8 )( TAUJ_TO( this ) & ~mask );
+    TAUJ_TT( this ) = mask;
     for ( wait = 0UL ; wait < TAUJ_WAIT_LIMIT ; wait ++ )
     {
-        if ( ( TAUJ_TE & mask ) == 0U )
+        if ( ( TAUJ_TE( this ) & mask ) == 0U )
         {
-            TAUJ_EIC = ( uint16 )( ( TAUJ_EIC | 0x0080U ) & ~0x1000U );
+            TAUJ_EIC( this ) = ( uint16 )( ( TAUJ_EIC( this ) | 0x0080U ) & ~0x1000U );
             return;
         }
     }

@@ -47,6 +47,10 @@ int main()
     parser.PushLine("ThreadMonitor: no samples");
     parser.PushLine("Idle: 99.00%");
     Check(!parser.PushLine("CPU: 1.00%"), "Accepted no-samples frame");
+    parser.PushLine("Thread00: 1.00%");
+    parser.PushLine("ThreadMonitor: no elapsed time");
+    parser.PushLine("Idle: 99.00%");
+    Check(!parser.PushLine("CPU: 1.00%"), "Accepted no-elapsed-time frame");
     parser.PushLine("Thread00: 20.00%");
     parser.PushLine("Idle: 80.00%");
     parser.Reset();

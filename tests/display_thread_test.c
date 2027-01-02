@@ -426,7 +426,7 @@ void Kernel_Configure( RLIN3 *serial, Debug *debug, RIIC *bus, LCD *display,
     ThreadADC_Configure( display );
     ThreadENC_Configure( display );
     ThreadINT_Configure( display, deepstop );
-    Profiler_Configure( &monitorMonitor, transmit );
+    Profiler_Configure( &monitorMonitor , transmit , ThreadENC_Report );
     configurationComplete = 1U;
     assert( Kernel_CreateThread( Kernel_Debug, 1U, "Kernel_Debug" ) == KERNEL_OK );
     assert( Kernel_CreateThread( Profiler_Run, 1U, "Profiler_Run" ) == KERNEL_OK );
@@ -438,6 +438,14 @@ void Kernel_Configure( RLIN3 *serial, Debug *debug, RIIC *bus, LCD *display,
 void ThreadENC_Configure( LCD *display )
 {
     threadEncDisplay = display;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ThreadENC_Report
+-------------------------------------------------------------------------------------------------*/
+void ThreadENC_Report( void ( *transmit )( const char *text ) )
+{
+    assert( 0 );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -606,8 +614,10 @@ uint32 Kernel_CreateThread( Thread entry, uint8 priority, const char *name )
 /*-------------------------------------------------------------------------------------------------
     Profiler_Configure
 -------------------------------------------------------------------------------------------------*/
-void Profiler_Configure( Profiler *this, void ( *transmit )( const char *text ) )
+void Profiler_Configure( Profiler *this , void ( *transmit )( const char *text ) ,
+                         void ( *report )( void ( *transmit )( const char *text ) ) )
 {
+    assert( report == ThreadENC_Report );
     monitorTransmitter = transmit;
 }
 

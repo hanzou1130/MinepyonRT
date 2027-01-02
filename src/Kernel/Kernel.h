@@ -13,6 +13,7 @@
     include
 -------------------------------------------------------------------------------------------------*/
 #include "type.h"
+#include "Queue.h"
 #include "Kernel_Event.h"
 #include "Debug.h"
 #include "LCD.h"
@@ -24,6 +25,7 @@
 -------------------------------------------------------------------------------------------------*/
 #define KERNEL_MAX_THREADS      16U
 #define KERNEL_PRIORITY_LEVELS   4U /* Priorities 0 to 3; 0 is highest. */
+#define KERNEL_SPIN_MAX_US      100U
 #ifndef KERNEL_TIME_SLICE_MS
 #define KERNEL_TIME_SLICE_MS     4U
 #endif
@@ -32,6 +34,39 @@
     Thread
 -------------------------------------------------------------------------------------------------*/
 typedef void ( *Thread )( void );
+
+/*-------------------------------------------------------------------------------------------------
+    KernelState
+-------------------------------------------------------------------------------------------------*/
+enum
+{
+    THREAD_READY    ,
+    THREAD_SLEEPING ,
+    THREAD_WAITING_MUTEX ,
+    THREAD_WAITING_EVENT ,
+    THREAD_FINISHED
+};
+
+/*-------------------------------------------------------------------------------------------------
+    TCB
+-------------------------------------------------------------------------------------------------*/
+typedef struct _TCB  TCB;
+
+struct _TCB
+{
+    const char *name;
+    uint32  *frame;
+    uint32   wakeTick;
+    uint32   sliceRemaining;
+    uint8    basePriority;
+    uint8    priority;
+    volatile uint32 state;
+    QueueNode readyNode;
+    QueueNode waitNode;
+    Kernel_Event *volatile waitingEvent;
+    volatile uint32 waitResult;
+    volatile uint8  waitTimeoutEnabled;
+} ;
 
 /*-------------------------------------------------------------------------------------------------
     result
@@ -61,6 +96,10 @@ void    Kernel_Configure( RLIN3 *serial, Debug *debug,
 uint32  Kernel_CreateThread         ( Thread entry , uint8 priority , const char *name );
 uint32  Kernel_Start                ( void );
 uint32  Kernel_Wait                 ( uint32 ticks );
+/* May block on a mutex before waiting with maskable interrupts disabled.
+   Call from an interrupt-enabled thread; duration must be 1 to
+   KERNEL_SPIN_MAX_US. Invalid context, duration or timer failure is fatal. */
+void    Kernel_Spinlock             ( uint32 us );
 void    Kernel_Deepstop             ( void );
 void    Kernel_Wakeup               ( void );
 uint32  Kernel_GetTicks             ( void );

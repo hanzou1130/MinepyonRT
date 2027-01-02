@@ -228,7 +228,7 @@ struct App
         SYSTEMTIME now{};
         GetLocalTime(&now);
         wchar_t label[160];
-        swprintf_s(label, L"Last report: %02u:%02u:%02u | Reports: %llu | Tick samples; ISR time not measured",
+        swprintf_s(label, L"Last report: %02u:%02u:%02u | Reports: %llu | Reported usage; ISR attributed",
                    now.wHour, now.wMinute, now.wSecond, reports);
         SetWindowTextW(reportTime, label);
         InvalidateRect(rates, nullptr, countChanged ? TRUE : FALSE);

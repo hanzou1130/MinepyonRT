@@ -131,6 +131,16 @@ uint8 Kernel_IsThreadContext( void )
 }
 
 /*-------------------------------------------------------------------------------------------------
+    Mutex_Constructor
+-------------------------------------------------------------------------------------------------*/
+void Mutex_Constructor( Mutex *mutex )
+{
+    static const Mutex unlocked = MUTEX_INITIALIZER;
+
+    *mutex = unlocked;
+}
+
+/*-------------------------------------------------------------------------------------------------
     MutexLock
 -------------------------------------------------------------------------------------------------*/
 uint32 MutexLock( Mutex *mutex )
@@ -503,10 +513,12 @@ int main( void )
     selectedPins.cs.pin = 3U;
     selectedPins.cs.functionNo = ALT2;
     CSIH_Constructor( &device , 2U , &selectedPins , 3U );
+    REG16( 0xFFC1422CUL ) &= ( uint16 )~0x0CU;
     assert( CSIH_Initialize( &device , &config ) == CSIH_RESULT_OK );
     assert( ( REG16( 0xFFC1032CUL ) & 0x1CUL ) == 0x10U );
     assert( ( REG16( 0xFFC1042CUL ) & 0x1CUL ) == 0x1CU );
     assert( ( REG16( 0xFFC1402CUL ) & 0x1CUL ) == 0x10U );
+    assert( ( REG16( 0xFFC1422CUL ) & 0x0CUL ) == 0x0CU );
     for ( mode = 0U ; mode < 4U ; mode++ )
     {
         config.mode = ( CSIH_Mode )mode;
@@ -548,6 +560,21 @@ int main( void )
     CSIH_Destructor( &device );
     assert( ( REG16( 0xFFC1032CUL ) & 0x1CUL ) == 0x1CU );
     assert( ( REG16( 0xFFC1042CUL ) & 0x1CUL ) == 0U );
+
+    selectedPins.cs.pin = 2U;
+    CSIH_Constructor( &device , 2U , &selectedPins , 2U );
+    config.dataBits = 16U;
+    assert( CSIH_Initialize( &device , &config ) == CSIH_RESULT_OK );
+    assert( ( REG16( 0xFFC10524UL ) & 0x04U ) != 0U );
+    assert( ( REG16( 0xFFC10424UL ) & 0x04U ) != 0U );
+    assert( ( REG16( 0xFFC10324UL ) & 0x04U ) == 0U );
+    waitingDevice = &device;
+    expectedTimeout = 123UL;
+    expectedTransmit[ 0 ] = 0xD0FFU;
+    assert( CSIH_Transfer( &device , expectedTransmit , NULL , 1U , expectedTimeout ) == CSIH_RESULT_OK );
+    assert( REG32( 0xFFD85008UL ) == 0x00FBD0FFUL );
+    CSIH_Destructor( &device );
+
     TestOwnership( );
     assert( failCount == 0UL && lockCount == 0U && interruptDepth == 0UL );
     return 0;

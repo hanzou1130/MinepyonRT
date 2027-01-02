@@ -167,8 +167,8 @@ void Kernel_ArchRestore( uint32 psw )
 
 void Kernel_EventInit( Kernel_Event * event )
 {
-    event->waitersHead = NULL;
-    event->waitersTail = NULL;
+    event->waiters.base.head = NULL;
+    event->waiters.base.tail = NULL;
     event->signaled = 0U;
 }
 
@@ -185,7 +185,7 @@ uint32 Kernel_EventSignalFromISR( Kernel_Event * event )
     return KERNEL_OK;
 }
 
-void KernelFail( void )
+void Kernel_Fail( void )
 {
     failCount ++;
 }

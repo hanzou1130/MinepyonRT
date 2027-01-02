@@ -1,5 +1,6 @@
 #include <assert.h>
 #include "type.h"
+#include "CriticalPort.h"
 
 #define KERNEL_TIME_SLICE_MS 3U
 #include "Kernel.h"
@@ -18,15 +19,39 @@
 #include "ThreadINT.h"
 #include "VDI.h"
 #include "../src/Kernel/Kernel.c"
+#include "../src/Kernel/Kernel_Priority.c"
 #include "../src/Kernel/Interrupt.c"
 #include "../src/Kernel/Profiler/Profiler.c"
 #include "../src/Kernel/Mutex/MtxQueue.c"
 #include "../src/Kernel/Mutex/Mutex.c"
+#include "../src/Kernel/Mutex/MutexKernel.c"
+#include "../src/Kernel/DLINK/DLINK.c"
+#include "../src/Kernel/Queue/Queue.c"
 
 static Kernel_Event constructorEvent;
 
 #define currentThread ExeThread
 #define Kernel_RemoveCurrentThread Kernel_RemoveExeThread
+#define KernelStart Kernel_Start
+#define KernelSchedule Kernel_Schedule
+
+#include "kernel_test_stubs.h"
+
+/*-------------------------------------------------------------------------------------------------
+    CriticalPort_Enter
+-------------------------------------------------------------------------------------------------*/
+uint32 CriticalPort_Enter( void )
+{
+    return 0x20U;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    CriticalPort_Leave
+-------------------------------------------------------------------------------------------------*/
+void CriticalPort_Leave( uint32 psw )
+{
+    assert( psw == 0x20U );
+}
 
 static uint32 taujStarts;
 static uint32 taujStops;
@@ -46,10 +71,9 @@ uint32 LCD_Initialize( LCD *device )
     return RIIC_RESULT_OK;
 }
 
-uint32 LCD_Transmit( LCD *device, uint8 row, const char *text )
+uint32 LCD_Transmit( LCD *device , const char *text )
 {
     ( void )device;
-    ( void )row;
     ( void )text;
     return RIIC_RESULT_OK;
 }
@@ -141,6 +165,14 @@ void ThreadENC_Configure( LCD *device )
 }
 
 /*-------------------------------------------------------------------------------------------------
+    ThreadENC_Report
+-------------------------------------------------------------------------------------------------*/
+void ThreadENC_Report( void ( *transmit )( const char *text ) )
+{
+    assert( 0 );
+}
+
+/*-------------------------------------------------------------------------------------------------
     ThreadINT_Configure
 -------------------------------------------------------------------------------------------------*/
 void ThreadINT_Configure( LCD *device, void ( *deepstop )( void ) )
@@ -161,8 +193,8 @@ void LED_Constructor( LED *this, uint8 channel, uint8 pin )
 -------------------------------------------------------------------------------------------------*/
 void TAUJ_Constructor( TAUJ *this, uint8 unit, uint8 channel )
 {
-    assert( unit == 0U && channel == 3U );
-    this->baseAddress = 0UL;
+    assert( ( unit == 0U && channel == 3U ) || ( unit == 3U && channel == 0U ) );
+    this->base = 0UL;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -181,6 +213,31 @@ void TAUJ_Start( TAUJ * this )
 {
     ( void )this;
     taujStarts ++;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TAUJ_StartInput
+-------------------------------------------------------------------------------------------------*/
+void TAUJ_StartInput( TAUJ *this )
+{
+    assert( this == &kernelProfiler.timingTimer );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TAUJ_GetCounter
+-------------------------------------------------------------------------------------------------*/
+uint32 TAUJ_GetCounter( TAUJ *this )
+{
+    assert( this == &kernelProfiler.timingTimer );
+    return 0xFFFFFFFFUL;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    TAUJ_SetReload
+-------------------------------------------------------------------------------------------------*/
+void TAUJ_SetReload( TAUJ *this, uint32 reload )
+{
+    assert( this == &kernelProfiler.timingTimer && reload == 0xFFFFFFFFUL );
 }
 
 /*-------------------------------------------------------------------------------------------------

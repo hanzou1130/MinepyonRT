@@ -5,16 +5,15 @@
     include
 -------------------------------------------------------------------------------------------------*/
 #include "type.h"
+#include "Queue.h"
 
 /*-------------------------------------------------------------------------------------------------
     Kernel_Event
 -------------------------------------------------------------------------------------------------*/
-struct _TCB;
 typedef struct
 {
-    struct _TCB * volatile waitersHead;
-    struct _TCB * volatile waitersTail;
-    volatile uint8        signaled;
+    Queue waiters;
+    volatile uint8 signaled;
 } Kernel_Event;
 
 #endif

@@ -5,49 +5,27 @@
     include
 -------------------------------------------------------------------------------------------------*/
 #include "type.h"
+#include "Queue.h"
 #include "Kernel.h"
 #include "Mutex.h"
 
 /*-------------------------------------------------------------------------------------------------
-    KernelState
+    MtxQueueEntry
 -------------------------------------------------------------------------------------------------*/
-typedef enum
+typedef struct
 {
-    THREAD_READY    ,
-    THREAD_SLEEPING ,
-    THREAD_WAITING_MUTEX,
-    THREAD_WAITING_EVENT,
-    THREAD_FINISHED
-} ThreadState;
-
-/*-------------------------------------------------------------------------------------------------
-    TCB
--------------------------------------------------------------------------------------------------*/
-typedef struct _TCB  TCB;
-
-struct _TCB
-{
-    const char *name;
-    uint32  *frame;
-    uint32   wakeTick;
-    uint32   sliceRemaining;
-    uint8    basePriority;
-    uint8    priority;
-    volatile ThreadState state;
-    TCB     *next;
-    TCB     *waitNext;
-    Mutex   *waitingMutex;
-    Kernel_Event *volatile waitingEvent;
-    volatile uint32 waitResult;
-    volatile uint8  waitTimeoutEnabled;
-    uint32  ownedMutexCount;
-} ;
+    const Mutex *mutex;
+    Queue waiters;
+    /* Counts follow effective priorities, including transitive inheritance. */
+    uint32 priorityCounts[ KERNEL_PRIORITY_LEVELS ];
+} MtxQueueEntry;
 
 /*-------------------------------------------------------------------------------------------------
     ThreadState
 -------------------------------------------------------------------------------------------------*/
 extern TCB *volatile ExeThread;
 extern TCB idleThread;
+extern MtxQueueEntry MtxQueue[ KERNEL_MAX_THREADS ];
 
 /*-------------------------------------------------------------------------------------------------
     API
@@ -59,6 +37,8 @@ TCB    *Kernel_InternalBootThread   ( void );
 uint8   Kernel_InternalRunning      ( void );
 void    Kernel_PushThread           ( TCB *thread );
 void    Kernel_RemoveReadyThread    ( TCB *thread );
+void    Kernel_UpdatePriority       ( TCB *thread );
+uint32  MutexKernel_Install          ( void );
 TCB    *Kernel_Dispatcher            ( void );
 uint32 *Kernel_InterruptExit        ( uint32 *frame );
 void    Kernel_InterruptReset       ( void );

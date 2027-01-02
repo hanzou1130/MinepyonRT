@@ -3,7 +3,6 @@
 -------------------------------------------------------------------------------------------------*/
 #include <stddef.h>
 #include <stdarg.h>
-#include <stdio.h>
 #include "type.h"
 #include "Kernel.h"
 #include "Mutex.h"
@@ -138,11 +137,269 @@ static void LCD_ClearUnlocked( LCD * this )
 -------------------------------------------------------------------------------------------------*/
 static void LCD_SetCursorUnlocked( LCD * this, uint8 row, uint8 column )
 {
-    if ( row >= LCD_ROWS )
-    {
-        row = 0U;
-    }
     LCD_WriteByte( this, ( uint8 )( LCD_CMD_SET_DDRAM | ( s_rowOffset[ row ] + column ) ), 0U );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    LCD_TransmitUnlocked
+-------------------------------------------------------------------------------------------------*/
+static void LCD_TransmitUnlocked( LCD *this , const char *buffer )
+{
+    const char *bp;
+
+    for ( bp = buffer ; *bp != '\0' ; bp++ )
+    {
+        LCD_WriteByte( this , *bp , LCD_RS );
+    }
+}
+
+/*-------------------------------------------------------------------------------------------------
+    LCD_Append
+-------------------------------------------------------------------------------------------------*/
+static uint32 LCD_Append( char *buffer , uint8 *length , uint8 limit , char value )
+{
+    if ( *length >= limit )
+    {
+        return RIIC_RESULT_INVALID;
+    }
+    buffer[ *length ] = value;
+    ( *length )++;
+    return RIIC_RESULT_OK;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    LCD_Format
+-------------------------------------------------------------------------------------------------*/
+static uint32 LCD_Format( char *buffer , uint8 limit , const char *format , va_list args )
+{
+    uint8 length = 0U;
+    uint8 left;
+    uint8 zero;
+    uint8 plus;
+    uint8 space;
+    uint8 width;
+    uint8 precision;
+    uint8 hasPrecision;
+    uint8 longValue;
+    uint8 digits;
+    uint8 zeros;
+    uint8 padding;
+    uint8 textLength;
+    uint8 i;
+    char conversion;
+    char sign;
+    char number[ 20 ];
+    const char *text;
+    int64 signedValue;
+    uint64 magnitude;
+
+    while ( *format != '\0' )
+    {
+        if ( *format != '%' )
+        {
+            if ( LCD_Append( buffer , &length , limit , *format++ ) != RIIC_RESULT_OK )
+            {
+                return RIIC_RESULT_INVALID;
+            }
+            continue;
+        }
+        format++;
+        if ( *format == '%' )
+        {
+            if ( LCD_Append( buffer , &length , limit , *format++ ) != RIIC_RESULT_OK )
+            {
+                return RIIC_RESULT_INVALID;
+            }
+            continue;
+        }
+        left = 0U;
+        zero = 0U;
+        plus = 0U;
+        space = 0U;
+        while ( ( *format == '-' )
+                || ( *format == '0' )
+                || ( *format == '+' )
+                || ( *format == ' ' ) )
+        {
+            left |= ( uint8 )( *format == '-' );
+            zero |= ( uint8 )( *format == '0' );
+            plus |= ( uint8 )( *format == '+' );
+            space |= ( uint8 )( *format == ' ' );
+            format++;
+        }
+        width = 0U;
+        while ( ( *format >= '0' )
+                && ( *format <= '9' ) )
+        {
+            if ( width > LCD_COLUMNS / 10U )
+            {
+                return RIIC_RESULT_INVALID;
+            }
+            width = ( uint8 )( width * 10U + ( uint8 )( *format++ - '0' ) );
+            if ( width > LCD_COLUMNS )
+            {
+                return RIIC_RESULT_INVALID;
+            }
+        }
+        precision = 0U;
+        hasPrecision = ( uint8 )( *format == '.' );
+        if ( hasPrecision != 0U )
+        {
+            format++;
+            while ( ( *format >= '0' )
+                    && ( *format <= '9' ) )
+            {
+                if ( precision > LCD_COLUMNS / 10U )
+                {
+                    return RIIC_RESULT_INVALID;
+                }
+                precision = ( uint8 )( precision * 10U + ( uint8 )( *format++ - '0' ) );
+                if ( precision > LCD_COLUMNS )
+                {
+                    return RIIC_RESULT_INVALID;
+                }
+            }
+        }
+        longValue = ( uint8 )( *format == 'l' );
+        if ( longValue != 0U )
+        {
+            format++;
+        }
+        conversion = *format;
+        if ( conversion == '\0' )
+        {
+            return RIIC_RESULT_INVALID;
+        }
+        format++;
+        sign = '\0';
+        digits = 0U;
+        zeros = 0U;
+        text = number;
+        textLength = 0U;
+        if ( conversion == 's' )
+        {
+            if ( ( longValue != 0U )
+                 || ( plus != 0U )
+                 || ( space != 0U )
+                 || ( zero != 0U ) )
+            {
+                return RIIC_RESULT_INVALID;
+            }
+            text = va_arg( args , const char * );
+            while ( ( ( hasPrecision == 0U )
+                      || ( textLength < precision ) )
+                    && ( text[ textLength ] != '\0' ) )
+            {
+                if ( textLength >= LCD_COLUMNS )
+                {
+                    return RIIC_RESULT_INVALID;
+                }
+                textLength++;
+            }
+        }
+        else if ( ( conversion == 'd' )
+                  || ( conversion == 'i' )
+                  || ( conversion == 'u' ) )
+        {
+            if ( conversion == 'u' )
+            {
+                if ( ( plus != 0U )
+                     || ( space != 0U ) )
+                {
+                    return RIIC_RESULT_INVALID;
+                }
+                magnitude = longValue != 0U ? ( uint64 )va_arg( args , unsigned long )
+                                            : ( uint64 )va_arg( args , unsigned int );
+            }
+            else
+            {
+                signedValue = longValue != 0U ? ( int64 )va_arg( args , long )
+                                              : ( int64 )va_arg( args , int );
+                if ( signedValue < 0 )
+                {
+                    sign = '-';
+                    magnitude = ( uint64 )( -( signedValue + 1 ) ) + 1U;
+                }
+                else
+                {
+                    sign = plus != 0U ? '+' : ( space != 0U ? ' ' : '\0' );
+                    magnitude = ( uint64 )signedValue;
+                }
+            }
+            if ( ( magnitude != 0U )
+                 || ( hasPrecision == 0U )
+                 || ( precision != 0U ) )
+            {
+                do
+                {
+                    number[ digits++ ] = ( char )( '0' + ( magnitude % 10U ) );
+                    magnitude /= 10U;
+                } while ( magnitude != 0U );
+            }
+            textLength = digits;
+            if ( ( hasPrecision != 0U )
+                 && ( precision > digits ) )
+            {
+                zeros = ( uint8 )( precision - digits );
+            }
+        }
+        else
+        {
+            return RIIC_RESULT_INVALID;
+        }
+        padding = ( uint8 )( textLength + zeros + ( sign != '\0' ? 1U : 0U ) );
+        padding = width > padding ? ( uint8 )( width - padding ) : 0U;
+        if ( ( zero != 0U )
+             && ( left == 0U )
+             && ( hasPrecision == 0U ) )
+        {
+            zeros = padding;
+            padding = 0U;
+        }
+        if ( left == 0U )
+        {
+            for ( i = 0U ; i < padding ; i++ )
+            {
+                if ( LCD_Append( buffer , &length , limit , ' ' ) != RIIC_RESULT_OK )
+                {
+                    return RIIC_RESULT_INVALID;
+                }
+            }
+        }
+        if ( ( sign != '\0' )
+             && ( LCD_Append( buffer , &length , limit , sign ) != RIIC_RESULT_OK ) )
+        {
+            return RIIC_RESULT_INVALID;
+        }
+        for ( i = 0U ; i < zeros ; i++ )
+        {
+            if ( LCD_Append( buffer , &length , limit , '0' ) != RIIC_RESULT_OK )
+            {
+                return RIIC_RESULT_INVALID;
+            }
+        }
+        for ( i = 0U ; i < textLength ; i++ )
+        {
+            char character = conversion == 's' ? text[ i ] : number[ textLength - i - 1U ];
+
+            if ( LCD_Append( buffer , &length , limit , character ) != RIIC_RESULT_OK )
+            {
+                return RIIC_RESULT_INVALID;
+            }
+        }
+        if ( left != 0U )
+        {
+            for ( i = 0U ; i < padding ; i++ )
+            {
+                if ( LCD_Append( buffer , &length , limit , ' ' ) != RIIC_RESULT_OK )
+                {
+                    return RIIC_RESULT_INVALID;
+                }
+            }
+        }
+    }
+    buffer[ length ] = '\0';
+    return RIIC_RESULT_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -200,10 +457,21 @@ uint32 LCD_SetCursor ( LCD *this , uint8 x , uint8 y )
 {
     uint32  result;
 
-    MutexLock   ( &this->mutex );
+    if ( ( x >= LCD_ROWS )
+         || ( y >= LCD_COLUMNS ) )
+    {
+        return LCD_CheckResult( RIIC_RESULT_INVALID );
+    }
+    if ( MutexLock( &this->mutex ) != MUTEX_OK )
+    {
+        return LCD_CheckResult( RIIC_RESULT_INVALID );
+    }
     LCD_SetCursorUnlocked( this , x , y );
     result = this->busResult;
-    MutexUnlock ( &this->mutex );
+    if ( MutexUnlock( &this->mutex ) != MUTEX_OK )
+    {
+        return LCD_CheckResult( RIIC_RESULT_INVALID );
+    }
 
     return LCD_CheckResult( result );
 }
@@ -213,16 +481,19 @@ uint32 LCD_SetCursor ( LCD *this , uint8 x , uint8 y )
 -------------------------------------------------------------------------------------------------*/
 uint32  LCD_Transmit( LCD *this , const char *buffer )
 {
-    const char    *bp;
+    uint32 result;
 
-    MutexLock( &this->mutex );
-    for ( bp = buffer ; *bp ; bp++ )
+    if ( MutexLock( &this->mutex ) != MUTEX_OK )
     {
-        LCD_WriteByte( this , *bp , LCD_RS );
+        return LCD_CheckResult( RIIC_RESULT_INVALID );
     }
-    MutexUnlock( &this->mutex );
-
-    return  0;
+    LCD_TransmitUnlocked( this , buffer );
+    result = this->busResult;
+    if ( MutexUnlock( &this->mutex ) != MUTEX_OK )
+    {
+        return LCD_CheckResult( RIIC_RESULT_INVALID );
+    }
+    return LCD_CheckResult( result );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -232,15 +503,31 @@ uint32  LCD_Cprintf( LCD *this , uint8 x , uint8 y , const char* format , ... )
 {
     char    buffer[ LCD_COLUMNS + 1U ];
     va_list arg;
+    uint32 result;
 
+    if ( ( x >= LCD_ROWS )
+         || ( y >= LCD_COLUMNS ) )
+    {
+        return LCD_CheckResult( RIIC_RESULT_INVALID );
+    }
     va_start    ( arg    , format );
-    vsprintf    ( buffer , format , arg );
+    result = LCD_Format( buffer , ( uint8 )( LCD_COLUMNS - y ) , format , arg );
     va_end      ( arg );
+    if ( result != RIIC_RESULT_OK )
+    {
+        return LCD_CheckResult( RIIC_RESULT_INVALID );
+    }
 
-    MutexLock   ( &this->mutex );
+    if ( MutexLock( &this->mutex ) != MUTEX_OK )
+    {
+        return LCD_CheckResult( RIIC_RESULT_INVALID );
+    }
     LCD_SetCursorUnlocked( this , x , y );
-    LCD_Transmit         ( this , buffer );
-    MutexUnlock ( &this->mutex );
-
-    return  0;
+    LCD_TransmitUnlocked( this , buffer );
+    result = this->busResult;
+    if ( MutexUnlock( &this->mutex ) != MUTEX_OK )
+    {
+        return LCD_CheckResult( RIIC_RESULT_INVALID );
+    }
+    return LCD_CheckResult( result );
 }
