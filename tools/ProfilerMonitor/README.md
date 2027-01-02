@@ -1,4 +1,4 @@
-# MinepyonRT Profiler Monitor
+# MinepyonRT Profiler
 
 Windows用のC++/Win32ネイティブProfiler表示アプリです。スレッド名付きの新しい出力と、旧形式の出力に対応します。
 

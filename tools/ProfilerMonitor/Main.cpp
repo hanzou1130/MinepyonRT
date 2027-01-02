@@ -334,9 +334,10 @@ void Layout(App& app, int width, int height)
     MoveWindow(app.status, margin, 47, inner, 23, TRUE);
     MoveWindow(app.reportTime, margin, 73, inner, 23, TRUE);
     const int body = std::max(200, height - 150);
-    const int ratesHeight = body * 55 / 100;
-    MoveWindow(app.rates, margin, 100, inner, ratesHeight, TRUE);
-    MoveWindow(app.log, margin, 105 + ratesHeight, inner, body - ratesHeight - 5, TRUE);
+    const int ratesWidth = width / 2;
+    const int logLeft = margin + ratesWidth + 5;
+    MoveWindow(app.rates, margin, 100, ratesWidth, body, TRUE);
+    MoveWindow(app.log, logLeft, 100, width - margin - logLeft, body, TRUE);
     MoveWindow(app.warning, margin, height - 40, inner, 28, TRUE);
 }
 
@@ -491,7 +492,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             if (child == nullptr) return -1;
             SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(app->font), TRUE);
         }
-        SendMessageW(app->rates, LB_SETITEMHEIGHT, 0, 34);
+        SendMessageW(app->rates, LB_SETITEMHEIGHT, 0, 20);
         SendMessageW(app->log, EM_SETLIMITTEXT, MaximumLogCharacters, 0);
         for (const wchar_t* rate : {L"115200", L"460800", L"921600", L"1000000", L"3000000"})
             SendMessageW(app->baud, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(rate));
@@ -519,7 +520,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         Layout(*app, LOWORD(lParam), HIWORD(lParam));
         return 0;
     case WM_GETMINMAXINFO:
-        reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize = {700, 500};
+        reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize = {670, 420};
         return 0;
     case WM_COMMAND:
         if (LOWORD(wParam) == IdRefresh && HIWORD(wParam) == BN_CLICKED) app->Refresh();
@@ -588,8 +589,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     App app;
     app.demo = demo;
     HWND window = CreateWindowExW(0, cls.lpszClassName,
-        demo ? L"MinepyonRT Profiler Monitor [DEMO]" : L"MinepyonRT Profiler Monitor",
-        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 960, 760,
+        demo ? L"MinepyonRT Profiler [DEMO]" : L"MinepyonRT Profiler",
+        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 680, 540,
         nullptr, nullptr, instance, &app);
     if (window == nullptr)
     {
