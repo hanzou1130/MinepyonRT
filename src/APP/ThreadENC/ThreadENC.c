@@ -13,7 +13,6 @@
 /*-------------------------------------------------------------------------------------------------
     define
 -------------------------------------------------------------------------------------------------*/
-#define THREAD_ENC_INTERVAL_TICKS    10U
 #define THREAD_ENC_LCD_ROW           3U
 #define THREAD_ENC_COUNTS_PER_NOTCH  4U
 #define THREAD_ENC_RETENTION_MAGIC   0x454E4331UL
@@ -39,8 +38,7 @@ extern volatile ThreadENC_RetentionState ThreadENC_Retention;
 static ENC threadEncoder;
 static PORT threadEncLed;
 static LCD *threadEncDisplay;
-static volatile int32 threadEncCount;
-static volatile uint8 threadEncCountValid;
+static void ( *threadEncTransmit )( const char *text );
 
 /*-------------------------------------------------------------------------------------------------
     ThreadENC_RetentionChecksum
@@ -113,37 +111,16 @@ static void ThreadENC_SaveRetention( uint16 count, int32 displayCount, int32 cou
     ThreadENC_Retention.countRemainder = countRemainder;
     ThreadENC_Retention.checksum = checksum;
     ThreadENC_Retention.magic = THREAD_ENC_RETENTION_MAGIC;
-    threadEncCount = displayCount;
-    threadEncCountValid = 1U;
     Kernel_EI( );
-}
-
-/*-------------------------------------------------------------------------------------------------
-    ThreadENC_Report
--------------------------------------------------------------------------------------------------*/
-void ThreadENC_Report( void ( *transmit )( const char *text ) )
-{
-    char message[ 24 ];
-    int32 count;
-    uint8 valid;
-
-    Kernel_DI( );
-    count = threadEncCount;
-    valid = threadEncCountValid;
-    Kernel_EI( );
-    if ( valid != 0U )
-    {
-        sprintf( message , "ENC: %+ld\r\n" , ( long )count );
-        transmit( message );
-    }
 }
 
 /*-------------------------------------------------------------------------------------------------
     ThreadENC_Configure
 -------------------------------------------------------------------------------------------------*/
-void ThreadENC_Configure( LCD *lcd )
+void ThreadENC_Configure( LCD *lcd, void ( *transmit )( const char *text ) )
 {
     threadEncDisplay = lcd;
+    threadEncTransmit = transmit;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -157,6 +134,7 @@ void ThreadENC( void )
     int32 countRemainder;
     int32 displayCount;
     int32 lcdCount;
+    char message[ 24 ];
 
     previousCount = 0U;
     countRemainder = 0;
@@ -218,6 +196,8 @@ void ThreadENC( void )
         if ( displayCount != lcdCount )
         {
             lcdCount = displayCount;
+            sprintf( message , "ENC: %+ld\r\n" , ( long )displayCount );
+            threadEncTransmit( message );
             if ( LCD_Cprintf( threadEncDisplay, THREAD_ENC_LCD_ROW, 0U,
                               "ENC: %+ld ", ( long )displayCount ) != RIIC_RESULT_OK )
             {
@@ -227,7 +207,7 @@ void ThreadENC( void )
                 return;
             }
         }
-        if ( Kernel_Wait( THREAD_ENC_INTERVAL_TICKS ) != KERNEL_OK )
+        if ( ENC_WaitChange( &threadEncoder ) != ENC_RESULT_OK )
         {
             PORT_Write( &threadEncLed , PORT_LEVEL_LOW );
             ENC_Destructor( &threadEncoder );

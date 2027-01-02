@@ -55,6 +55,7 @@ static uint8 ledDirectionSet;
 static uint8 failCountRead;
 static PORT *observedLed;
 static char reportedCount[ 24 ];
+static uint32 transmitCalls;
 
 /*-------------------------------------------------------------------------------------------------
     CaptureReport
@@ -63,6 +64,7 @@ static void CaptureReport( const char *text )
 {
     assert( strlen( text ) < sizeof( reportedCount ) );
     strcpy( reportedCount , text );
+    transmitCalls++;
 }
 
 void PORT_Constructor( PORT *port , uint8 channel , uint8 pin , uint8 direction )
@@ -173,13 +175,13 @@ uint32 LCD_Cprintf( LCD *lcd, uint8 row, uint8 column, const char *format, ... )
     return lcdResult;
 }
 
-uint32 Kernel_Wait( uint32 ticks )
+uint32 ENC_WaitChange( ENC *encoder )
 {
-    assert( ticks == 10U && ledOn != 0U );
+    assert( encoder == observedEncoder && ledOn != 0U );
     waitCalls++;
     return waitCalls < activeSampleCount
-        ? KERNEL_OK
-        : KERNEL_TIMEOUT;
+        ? ENC_RESULT_OK
+        : ENC_RESULT_INVALID;
 }
 
 uint8 STBC_WasDeepstopWakeup( void )
@@ -217,9 +219,7 @@ int main( void )
     ThreadENC_Retention.displayCount = 99;
     ThreadENC_Retention.countRemainder = 0;
     ThreadENC_Retention.checksum = ThreadENC_RetentionChecksum( 123U, 99, 0 );
-    ThreadENC_Configure( &display );
-    ThreadENC_Report( CaptureReport );
-    assert( reportedCount[ 0 ] == '\0' );
+    ThreadENC_Configure( &display, CaptureReport );
 
     RunThreadENC( );
 
@@ -234,7 +234,7 @@ int main( void )
     assert( ThreadENC_Retention.counter == 4U );
     assert( ThreadENC_Retention.displayCount == -1 );
     assert( ThreadENC_Retention.countRemainder == 0 );
-    ThreadENC_Report( CaptureReport );
+    assert( transmitCalls == lcdCalls );
     assert( strcmp( reportedCount , "ENC: -1\r\n" ) == 0 );
 
     activeEncoderCounts = resumedEncoderCounts;
@@ -252,7 +252,7 @@ int main( void )
     assert( blueOnCalls == 2U && ledOn == 0U );
     assert( ThreadENC_Retention.counter == 0xFFFCU );
     assert( ThreadENC_Retention.displayCount == 1 );
-    ThreadENC_Report( CaptureReport );
+    assert( transmitCalls == lcdCalls );
     assert( strcmp( reportedCount , "ENC: +1\r\n" ) == 0 );
 
     expectedInitialCount = 0xFFFCU;
@@ -280,15 +280,5 @@ int main( void )
     RunThreadENC( );
     assert( initializeCalls == 6U && startCalls == 5U && destructorCalls == 5U );
     assert( blueOnCalls == 4U && ledOn == 0U && failCalls == 6U && waitCalls == 0U );
-
-    ThreadENC_SaveRetention( 0U , 0 , 0 );
-    ThreadENC_Report( CaptureReport );
-    assert( strcmp( reportedCount , "ENC: +0\r\n" ) == 0 );
-    ThreadENC_SaveRetention( 0U , 2147483647L , 0 );
-    ThreadENC_Report( CaptureReport );
-    assert( strcmp( reportedCount , "ENC: +2147483647\r\n" ) == 0 );
-    ThreadENC_SaveRetention( 0U , -2147483647L - 1L , 0 );
-    ThreadENC_Report( CaptureReport );
-    assert( strcmp( reportedCount , "ENC: -2147483648\r\n" ) == 0 );
     return 0;
 }

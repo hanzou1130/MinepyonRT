@@ -152,18 +152,10 @@ void ThreadADC_Configure( LCD *device )
 /*-------------------------------------------------------------------------------------------------
     ThreadENC_Configure
 -------------------------------------------------------------------------------------------------*/
-void ThreadENC_Configure( LCD *device )
+void ThreadENC_Configure( LCD *device, void ( *transmit )( const char *text ) )
 {
     assert( device == &configuredLcd && device->riic == &riic );
     assert( configurationStep++ == 9U );
-}
-
-/*-------------------------------------------------------------------------------------------------
-    ThreadENC_Report
--------------------------------------------------------------------------------------------------*/
-void ThreadENC_Report( void ( *transmit )( const char *text ) )
-{
-    assert( 0 );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -492,7 +484,6 @@ int main( void )
     Kernel_Constructor( & constructorEvent );
     startupConfigure = 0U;
     assert( configurationStep == 11U && kernelProfiler.transmit == TestTransmit );
-    assert( kernelProfiler.report == ThreadENC_Report );
     assert( kernelSerial == &serial && kernelLcdBus == &riic );
     assert( threadCount == 2U );
     assert( startupLabels == 0U );

@@ -32,7 +32,6 @@ typedef struct Profiler
     uint32 timingPrevious;
     uint64 elapsed[ KERNEL_MAX_THREADS + 1U ];
     void ( *transmit )( const char *text );
-    void ( *report )( void ( *transmit )( const char *text ) );
 } Profiler;
 
 /*-------------------------------------------------------------------------------------------------
@@ -42,10 +41,8 @@ void    Profiler_Constructor    ( Profiler *this );
 void    Profiler_Destructor     ( Profiler *this );
 
 /* Configure a valid, synchronized transmitter before starting Profiler.
-   The transmitter must handle transmission failures. The optional report
-   callback runs in the Profiler thread after each scheduled report. */
-void Profiler_Configure( Profiler *this , void ( *transmit )( const char *text ) ,
-                         void ( *report )( void ( *transmit )( const char *text ) ) );
+   The transmitter must handle transmission failures. */
+void Profiler_Configure( Profiler *this , void ( *transmit )( const char *text ) );
 /* Kernel startup/shutdown only, with interrupts disabled. */
 uint32 Profiler_Initialize( Profiler *this, const struct _TCB *threads, uint8 threadCount );
 void    Profiler_Start      ( Profiler *this );

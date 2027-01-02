@@ -56,7 +56,6 @@ void Profiler_Constructor( Profiler *this )
     this->threads = NULL;
     this->timingPrevious = 0U;
     this->transmit = NULL;
-    this->report = NULL;
     for ( i = 0U ; i <= KERNEL_MAX_THREADS ; i++ )
     {
         this->elapsed[ i ] = 0ULL;
@@ -80,11 +79,9 @@ void    Profiler_Destructor( Profiler *this )
 /*-------------------------------------------------------------------------------------------------
     Profiler_Configure
 -------------------------------------------------------------------------------------------------*/
-void Profiler_Configure( Profiler *this , void ( *transmit )( const char *text ) ,
-                         void ( *report )( void ( *transmit )( const char *text ) ) )
+void Profiler_Configure( Profiler *this , void ( *transmit )( const char *text ) )
 {
     this->transmit = transmit;
-    this->report = report;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -249,9 +246,5 @@ void    Profiler_Run( void )
             return;
         }
         Profiler_Report( this );
-        if ( this->report != NULL )
-        {
-            this->report( this->transmit );
-        }
     }
 }

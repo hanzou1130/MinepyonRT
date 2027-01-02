@@ -159,15 +159,7 @@ void ThreadADC_Configure( LCD *device )
 /*-------------------------------------------------------------------------------------------------
     ThreadENC_Configure
 -------------------------------------------------------------------------------------------------*/
-void ThreadENC_Configure( LCD *device )
-{
-    assert( 0 );
-}
-
-/*-------------------------------------------------------------------------------------------------
-    ThreadENC_Report
--------------------------------------------------------------------------------------------------*/
-void ThreadENC_Report( void ( *transmit )( const char *text ) )
+void ThreadENC_Configure( LCD *device, void ( *transmit )( const char *text ) )
 {
     assert( 0 );
 }

@@ -18,6 +18,7 @@ constexpr int IdBaud = 101;
 constexpr int IdRefresh = 102;
 constexpr int IdConnect = 103;
 constexpr int IdDisconnect = 104;
+constexpr int IdLoadLog = 105;
 constexpr UINT_PTR TimerId = 1;
 constexpr UINT_PTR AnimationTimerId = 2;
 constexpr std::size_t MaximumQueuedLines = 1024;
@@ -39,6 +40,7 @@ struct App
     HWND refresh = nullptr;
     HWND connect = nullptr;
     HWND disconnect = nullptr;
+    HWND loadLog = nullptr;
     HWND status = nullptr;
     HWND reportTime = nullptr;
     HWND rates = nullptr;
@@ -278,7 +280,10 @@ struct App
             const std::wstring text(message.text.begin(), message.text.end());
             if (message.kind == Message::Kind::Line)
             {
-                AppendLog(text);
+                const bool loadLine = !text.empty() && text.back() == L'%'
+                    && (text.rfind(L"Thread", 0) == 0 || text.rfind(L"Idle:", 0) == 0
+                        || text.rfind(L"CPU:", 0) == 0);
+                if (!loadLine || SendMessageW(loadLog, BM_GETCHECK, 0, 0) == BST_CHECKED) AppendLog(text);
                 auto result = parser.PushLine(message.text);
                 if (result) Apply(std::move(*result));
             }
@@ -331,7 +336,8 @@ void Layout(App& app, int width, int height)
     MoveWindow(app.refresh, x, 12, 80, 27, TRUE); x += 87;
     MoveWindow(app.connect, x, 12, 80, 27, TRUE); x += 87;
     MoveWindow(app.disconnect, x, 12, 100, 27, TRUE);
-    MoveWindow(app.status, margin, 47, inner, 23, TRUE);
+    MoveWindow(app.status, margin, 47, inner - 180, 23, TRUE);
+    MoveWindow(app.loadLog, margin + inner - 175, 47, 175, 23, TRUE);
     MoveWindow(app.reportTime, margin, 73, inner, 23, TRUE);
     const int body = std::max(200, height - 150);
     const int ratesWidth = width / 2;
@@ -479,6 +485,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         app->connect = Control(hwnd, L"BUTTON", L"Connect", BS_PUSHBUTTON | WS_TABSTOP, IdConnect);
         app->disconnect = Control(hwnd, L"BUTTON", L"Disconnect", BS_PUSHBUTTON | WS_TABSTOP, IdDisconnect);
         app->status = Control(hwnd, L"STATIC", L"", 0, 0);
+        app->loadLog = Control(hwnd, L"BUTTON", L"Log thread load", BS_AUTOCHECKBOX | WS_TABSTOP, IdLoadLog);
         app->reportTime = Control(hwnd, L"STATIC", L"Last report: --", 0, 0);
         app->rates = Control(hwnd, L"LISTBOX", L"", LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT
                              | WS_VSCROLL | WS_BORDER, 0);
@@ -487,11 +494,12 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         app->warning = Control(hwnd, L"STATIC", L"", 0, 0);
         for (HWND child : {app->portsLabel, app->baudLabel, app->ports, app->baud,
                            app->refresh, app->connect, app->disconnect,
-                           app->status, app->reportTime, app->rates, app->log, app->warning})
+                           app->status, app->loadLog, app->reportTime, app->rates, app->log, app->warning})
         {
             if (child == nullptr) return -1;
             SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(app->font), TRUE);
         }
+        SendMessageW(app->loadLog, BM_SETCHECK, BST_CHECKED, 0);
         SendMessageW(app->rates, LB_SETITEMHEIGHT, 0, 20);
         SendMessageW(app->log, EM_SETLIMITTEXT, MaximumLogCharacters, 0);
         for (const wchar_t* rate : {L"115200", L"460800", L"921600", L"1000000", L"3000000"})

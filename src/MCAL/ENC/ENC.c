@@ -4,12 +4,15 @@
 #include <stddef.h>
 #include "type.h"
 #include "ENC.h"
+#include "ICU.h"
 #include "Kernel.h"
 
 /*-------------------------------------------------------------------------------------------------
     define
 -------------------------------------------------------------------------------------------------*/
 #define ENC_BASE                    0xFFE80000UL
+#define ENC_CCR0                    REG16( ENC_BASE + 0x00UL )
+#define ENC_INTERRUPT_CHANNEL       87U
 #define ENC_CNT                     REG16( ENC_BASE + 0x08UL )
 #define ENC_TE                      REG8 ( ENC_BASE + 0x14UL )
 #define ENC_TS                      REG8 ( ENC_BASE + 0x18UL )
@@ -40,6 +43,33 @@ static uint8 ENC_IsOwner( const ENC *this )
 {
     return ( uint8 )( ( encOwner == this )
                       && ( this->initialized != 0U ) );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ENC_ArmCompare
+-------------------------------------------------------------------------------------------------*/
+static void ENC_ArmCompare( void )
+{
+    uint16 count;
+
+    /* INTENCA0I0 fires on the count that leaves CCR0 (either direction), so CCR0 must
+       equal the current count. Retry if the counter moved before the write took effect. */
+    do
+    {
+        count = ENC_CNT;
+        ENC_CCR0 = count;
+    } while ( ENC_CNT != count );
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ENC_Interrupt
+-------------------------------------------------------------------------------------------------*/
+static void ENC_Interrupt( void *context )
+{
+    ENC *this = ( ENC * )context;
+
+    ENC_ArmCompare( );
+    Kernel_EventSignalFromISR( &this->changed );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -136,6 +166,10 @@ uint32 ENC_Initialize( ENC *this, uint16 initialCount )
     ENC_CTL = ENC_QUADRATURE_MODE;
     ENC_IOC1 = 0U;
     ENC_CNT = initialCount;
+    Kernel_EventInit( &this->changed );
+    ICU_SetCallback( ENC_INTERRUPT_CHANNEL, ENC_Interrupt, this );
+    ICU_ClrRF( ENC_INTERRUPT_CHANNEL );
+    ICU_Enable( ENC_INTERRUPT_CHANNEL );
     this->initialized = 1U;
     return ENC_RESULT_OK;
 }
@@ -154,6 +188,9 @@ void ENC_Destructor( ENC *this )
     {
         ENC_TT = ENC_TRIGGER;
     }
+    ICU_Disable( ENC_INTERRUPT_CHANNEL );
+    ICU_SetCallback( ENC_INTERRUPT_CHANNEL, NULL, NULL );
+    ICU_ClrRF( ENC_INTERRUPT_CHANNEL );
     ENC_RestorePins( this );
     ENC_RestoreFilter( this );
     this->initialized = 0U;
@@ -175,6 +212,7 @@ uint32 ENC_Start( ENC *this )
     {
         return ENC_RESULT_BUSY;
     }
+    ENC_ArmCompare( );
     ENC_TS = ENC_TRIGGER;
     return ENC_RESULT_OK;
 }
@@ -235,5 +273,18 @@ uint32 ENC_IsRunning( ENC *this, uint8 *running )
         return ENC_RESULT_INVALID;
     }
     *running = ( uint8 )( ( ENC_TE & ENC_COUNTER_RUNNING ) != 0U );
+    return ENC_RESULT_OK;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ENC_WaitChange
+-------------------------------------------------------------------------------------------------*/
+uint32 ENC_WaitChange( ENC *this )
+{
+    if ( ( ENC_IsOwner( this ) == 0U )
+         || ( Kernel_EventWait( &this->changed, KERNEL_EVENT_WAIT_FOREVER ) != KERNEL_OK ) )
+    {
+        return ENC_RESULT_INVALID;
+    }
     return ENC_RESULT_OK;
 }

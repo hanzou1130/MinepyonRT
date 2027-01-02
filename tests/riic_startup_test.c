@@ -198,9 +198,9 @@ void Kernel_Configure( RLIN3 *serial, Debug *debug, RIIC *bus, LCD *display,
     LCD_Initialize( display );
     ThreadA_Configure( transmit, display );
     ThreadADC_Configure( display );
-    ThreadENC_Configure( display );
+    ThreadENC_Configure( display, transmit );
     ThreadINT_Configure( display, deepstop );
-    Profiler_Configure( &kernelProfiler , transmit , ThreadENC_Report );
+    Profiler_Configure( &kernelProfiler , transmit );
     assert( Kernel_CreateThread( Kernel_Debug, 1U, "Kernel_Debug" ) == KERNEL_OK );
     assert( Kernel_CreateThread( Profiler_Run, 1U, "Profiler_Run" ) == KERNEL_OK );
 }
@@ -423,27 +423,17 @@ void Kernel_Debug( void )
 /*-------------------------------------------------------------------------------------------------
     ThreadENC_Configure
 -------------------------------------------------------------------------------------------------*/
-void ThreadENC_Configure( LCD *display )
+void ThreadENC_Configure( LCD *display, void ( *transmit )( const char *text ) )
 {
-    assert( display == &debugLcd );
-}
-
-/*-------------------------------------------------------------------------------------------------
-    ThreadENC_Report
--------------------------------------------------------------------------------------------------*/
-void ThreadENC_Report( void ( *transmit )( const char *text ) )
-{
-    assert( 0 );
+    assert( display == &debugLcd && transmit == Debug_TransmitApplication );
 }
 
 /*-------------------------------------------------------------------------------------------------
     Profiler_Configure
 -------------------------------------------------------------------------------------------------*/
-void Profiler_Configure( Profiler *this , void ( *transmit )( const char *text ) ,
-                         void ( *report )( void ( *transmit )( const char *text ) ) )
+void Profiler_Configure( Profiler *this , void ( *transmit )( const char *text ) )
 {
     assert( transmit == Debug_TransmitApplication );
-    assert( report == ThreadENC_Report );
 }
 
 /*-------------------------------------------------------------------------------------------------

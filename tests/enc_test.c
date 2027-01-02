@@ -1,7 +1,14 @@
 #include <assert.h>
 #include "type.h"
 #include "ENC.h"
+#include "ICU.h"
 #include "Kernel.h"
+
+static ICU_CCALLBACK interruptCallback;
+static void *interruptContext;
+static uint8 interruptEnabled;
+static uint32 signalCount;
+static uint32 waitCount;
 
 static union
 {
@@ -63,6 +70,57 @@ void Kernel_EI( void )
 void Kernel_Fail( void )
 {
     failCount++;
+}
+
+/*-------------------------------------------------------------------------------------------------
+    ICU and Kernel event stubs
+-------------------------------------------------------------------------------------------------*/
+uint32 ICU_SetCallback( uint16 channel, ICU_CCALLBACK callback, void *context )
+{
+    assert( channel == 87U );
+    interruptCallback = callback;
+    interruptContext = context;
+    return ICU_RESULT_OK;
+}
+
+uint32 ICU_Enable( uint16 channel )
+{
+    assert( channel == 87U );
+    interruptEnabled = 1U;
+    return ICU_RESULT_OK;
+}
+
+uint32 ICU_Disable( uint16 channel )
+{
+    assert( channel == 87U );
+    interruptEnabled = 0U;
+    return ICU_RESULT_OK;
+}
+
+uint32 ICU_ClrRF( uint16 channel )
+{
+    assert( channel == 87U );
+    return ICU_RESULT_OK;
+}
+
+void Kernel_EventInit( Kernel_Event *event )
+{
+    event->signaled = 0U;
+}
+
+uint32 Kernel_EventSignalFromISR( Kernel_Event *event )
+{
+    event->signaled = 1U;
+    signalCount++;
+    return KERNEL_OK;
+}
+
+uint32 Kernel_EventWait( Kernel_Event *event, uint32 timeoutTicks )
+{
+    assert( timeoutTicks == KERNEL_EVENT_WAIT_FOREVER && event->signaled != 0U );
+    event->signaled = 0U;
+    waitCount++;
+    return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -166,6 +224,12 @@ int main( void )
 
     assert( ENC_Start( &encoder ) == ENC_RESULT_OK );
     assert( ENC_TS == ENC_TRIGGER );
+    assert( interruptEnabled != 0U && ENC_CCR0 == 1234U );
+    ENC_CNT = 1233U;
+    interruptCallback( interruptContext );
+    assert( ENC_CCR0 == 1233U && signalCount == 1U );
+    assert( ENC_WaitChange( &encoder ) == ENC_RESULT_OK && waitCount == 1U );
+    assert( ENC_WaitChange( &secondEncoder ) == ENC_RESULT_INVALID );
     REG8( ENC_BASE + 0x14UL ) = ENC_COUNTER_RUNNING;
     assert( ENC_Start( &encoder ) == ENC_RESULT_BUSY );
     assert( ENC_IsRunning( &encoder, &running ) == ENC_RESULT_OK );
@@ -182,6 +246,7 @@ int main( void )
     assert( ENC_CNT == 77U );
     ENC_Destructor( &encoder );
     assert( failCount == 0U );
+    assert( interruptEnabled == 0U && interruptCallback == NULL );
     assert( ( ENC_FILTER_ENABLE & ENC_FILTER_MASK ) == 0U );
     assert( ENC_FILTER_CTL == 0x25U );
     assert( ENC_FILTER_ENABLE == 0x20U );

@@ -244,9 +244,9 @@ void Kernel_Configure( RLIN3 *serial, Debug *debug, RIIC *lcdBus, LCD *lcd,
     }
     ThreadA_Configure( transmit, lcd );
     ThreadADC_Configure( lcd );
-    ThreadENC_Configure( lcd );
+    ThreadENC_Configure( lcd, transmit );
     ThreadINT_Configure( lcd, deepstop );
-    Profiler_Configure( &kernelProfiler , transmit , ThreadENC_Report );
+    Profiler_Configure( &kernelProfiler , transmit );
     if ( Kernel_CreateThread( Kernel_Debug, 1U, "Kernel_Debug" ) != KERNEL_OK )
     {
         Kernel_Fail( );

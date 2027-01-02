@@ -191,14 +191,6 @@ static void Transmit( const char *text )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    ReportExtra
--------------------------------------------------------------------------------------------------*/
-static void ReportExtra( void ( *transmit )( const char *text ) )
-{
-    transmit( "ENC: +1\r\n" );
-}
-
-/*-------------------------------------------------------------------------------------------------
     RunReport
 -------------------------------------------------------------------------------------------------*/
 static void RunReport( const char **lines, uint32 count )
@@ -248,18 +240,13 @@ static void TestRates( void )
         "CPU:        0.00%\r\n"
     };
     static const char *empty[ ] = { "ThreadMonitor: no elapsed time\r\n" };
-    static const char *emptyWithReport[ ] =
-    {
-        "ThreadMonitor: no elapsed time\r\n",
-        "ENC: +1\r\n"
-    };
 
     Profiler_Constructor( &monitor );
     monitorThreads[ 0 ].name = "ThreadA";
     monitorThreads[ 1 ].name = "ThreadADC";
     monitorThreads[ 2 ].name = "Profiler_Run";
     assert( Profiler_Initialize( &monitor, monitorThreads, 3U ) == KERNEL_OK );
-    Profiler_Configure( &monitor , Transmit , NULL );
+    Profiler_Configure( &monitor , Transmit );
     counter = 1000U;
     Profiler_Start( &monitor );
     counter = 900U;
@@ -275,9 +262,6 @@ static void TestRates( void )
     RunReport( busy, 5U );
     assert( monitor.elapsed[ 2 ] == 0U );
     RunReport( empty, 1U );
-    Profiler_Configure( &monitor , Transmit , ReportExtra );
-    RunReport( emptyWithReport , 2U );
-    Profiler_Configure( &monitor , Transmit , NULL );
     ExeThread = &idleThread;
     counter -= 100U;
     RunReport( idle, 5U );
