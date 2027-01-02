@@ -193,16 +193,16 @@ uint32 LCD_Suspend( LCD *lcd, void ( *operation )( void ) ) {
 }
 
 /*-------------------------------------------------------------------------------------------------
-    LCD_Cprintf
+    Debug_CPrintf
 -------------------------------------------------------------------------------------------------*/
-uint32 LCD_Cprintf( LCD *lcd, uint8 row, uint8 column, const char *format, ... ) {
+uint32 Debug_CPrintf( VDI *device, uint8 row, uint8 column, const char *format, ... ) {
     char formatted[ LCD_COLUMNS + 1U ];
     va_list arguments;
 
     va_start( arguments, format );
     vsnprintf( formatted, sizeof( formatted ), format, arguments );
     va_end( arguments );
-    assert( lcd == &display && row == 2U && column == 0U && displayLocked == 0U );
+    assert( device == &display.vdi && row == 2U && column == 0U && displayLocked == 0U );
     assert( strcmp( formatted, expectedDisplay ) == 0 );
     displays++;
     return RIIC_RESULT_OK;

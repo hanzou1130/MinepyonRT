@@ -48,7 +48,7 @@ uint32 Mutex_InstallBackend( const MutexBackend *backend )
 /*-------------------------------------------------------------------------------------------------
     MutexLock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexLock( Mutex *mutex )
+void MutexLock( Mutex *mutex )
 {
     uint32 psw = CriticalPort_Enter( );
     const MutexBackend *backend = mutexBackend;
@@ -56,23 +56,21 @@ uint32 MutexLock( Mutex *mutex )
     if ( backend != NULL )
     {
         CriticalPort_Leave( psw );
-        return backend->lock( mutex );
+        backend->lock( mutex );
+        return;
     }
-    if ( mutex->owner != NULL )
+    if ( mutex->owner == NULL )
     {
-        CriticalPort_Leave( psw );
-        return MUTEX_INVALID;
+        mutex->owner = &standaloneOwner;
+        standaloneOwned++;
     }
-    mutex->owner = &standaloneOwner;
-    standaloneOwned++;
     CriticalPort_Leave( psw );
-    return MUTEX_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     MutexUnlock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexUnlock( Mutex *mutex )
+void MutexUnlock( Mutex *mutex )
 {
     uint32 psw = CriticalPort_Enter( );
     const MutexBackend *backend = mutexBackend;
@@ -80,15 +78,13 @@ uint32 MutexUnlock( Mutex *mutex )
     if ( backend != NULL )
     {
         CriticalPort_Leave( psw );
-        return backend->unlock( mutex );
+        backend->unlock( mutex );
+        return;
     }
-    if ( mutex->owner != &standaloneOwner )
+    if ( mutex->owner == &standaloneOwner )
     {
-        CriticalPort_Leave( psw );
-        return MUTEX_INVALID;
+        mutex->owner = NULL;
+        standaloneOwned--;
     }
-    mutex->owner = NULL;
-    standaloneOwned--;
     CriticalPort_Leave( psw );
-    return MUTEX_OK;
 }

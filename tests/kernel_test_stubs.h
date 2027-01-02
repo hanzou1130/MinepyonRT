@@ -37,12 +37,12 @@ void Kernel_Debug( void )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    LCD_Cprintf
+    VDI_TransmitAt
 -------------------------------------------------------------------------------------------------*/
-uint32 LCD_Cprintf( LCD *device , uint8 row , uint8 column , const char *format , ... )
+uint32 VDI_TransmitAt( VDI *device , uint8 row , uint8 column , const char *text )
 {
-    assert( device == NULL && row == 0U && column == 0U && format != NULL );
-    return RIIC_RESULT_OK;
+    assert( device == NULL && row == 0U && column == 0U && text != NULL );
+    return VDI_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------

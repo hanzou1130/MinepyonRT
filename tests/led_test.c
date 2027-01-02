@@ -31,21 +31,19 @@ void KernelFail( void )
 /*-------------------------------------------------------------------------------------------------
     MutexLock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexLock( Mutex *mutex )
+void MutexLock( Mutex *mutex )
 {
     assert( mutex == &portMutex && portLocked == 0U );
     portLocked = 1U;
-    return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     MutexUnlock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexUnlock( Mutex *mutex )
+void MutexUnlock( Mutex *mutex )
 {
     assert( mutex == &portMutex && portLocked != 0U );
     portLocked = 0U;
-    return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------

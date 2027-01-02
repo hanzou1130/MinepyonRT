@@ -26,14 +26,14 @@ enum
 -------------------------------------------------------------------------------------------------*/
 /* Initialize with MUTEX_INITIALIZER or Mutex_Constructor before use; do not
    reconstruct an owned mutex. Mutexes are non-recursive and must remain at
-   the same address while owned. In standalone mode MutexLock returns
-   MUTEX_INVALID when busy; the caller must handle contention. Only the owner
-   may unlock. FE-level interrupts must not access shared mutexes. With the
-   kernel installed, mutex use from interrupts is unsupported. */
+   the same address while owned. Errors are not reported; in standalone mode
+   there must be no contention. Only the owner may unlock. FE-level interrupts
+   must not access shared mutexes. With the kernel installed, mutex use from
+   interrupts is unsupported. */
 #define MUTEX_INITIALIZER { 0 }
 
 void   Mutex_Constructor( Mutex *mutex );
-uint32 MutexLock  ( Mutex * mutex );
-uint32 MutexUnlock( Mutex * mutex );
+void   MutexLock  ( Mutex * mutex );
+void   MutexUnlock( Mutex * mutex );
 
 #endif

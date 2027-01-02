@@ -45,7 +45,6 @@ static uint32 waitCalls;
 static uint32 failCalls;
 static uint32 initializeResult;
 static uint32 startResult;
-static uint32 lcdResult;
 static uint32 lcdCalls;
 static uint32 blueOnCalls;
 static uint8 encoderRunning;
@@ -160,7 +159,7 @@ uint32 ENC_GetCount( ENC *encoder, uint16 *count )
     return ENC_RESULT_INVALID;
 }
 
-uint32 LCD_Cprintf( LCD *lcd, uint8 row, uint8 column, const char *format, ... )
+uint32 Debug_CPrintf( VDI *device, uint8 row, uint8 column, const char *format, ... )
 {
     char formatted[ LCD_COLUMNS + 1U ];
     va_list arguments;
@@ -168,11 +167,11 @@ uint32 LCD_Cprintf( LCD *lcd, uint8 row, uint8 column, const char *format, ... )
     va_start( arguments, format );
     vsnprintf( formatted, sizeof( formatted ), format, arguments );
     va_end( arguments );
-    assert( lcd == &display && row == 3U && column == 0U && ledOn != 0U );
+    assert( device == &display.vdi && row == 3U && column == 0U && ledOn != 0U );
     assert( countCalls <= activeSampleCount );
     assert( strcmp( formatted, activeExpectedMessages[ countCalls - 1U ] ) == 0 );
     lcdCalls++;
-    return lcdResult;
+    return VDI_OK;
 }
 
 uint32 ENC_WaitChange( ENC *encoder )
@@ -272,13 +271,5 @@ int main( void )
     RunThreadENC( );
     assert( initializeCalls == 5U && startCalls == 4U && destructorCalls == 4U );
     assert( blueOnCalls == 3U && ledOn == 0U && failCalls == 5U );
-
-    failCountRead = 0U;
-    countCalls = 0U;
-    waitCalls = 0U;
-    lcdResult = RIIC_RESULT_TIMEOUT;
-    RunThreadENC( );
-    assert( initializeCalls == 6U && startCalls == 5U && destructorCalls == 5U );
-    assert( blueOnCalls == 4U && ledOn == 0U && failCalls == 6U && waitCalls == 0U );
     return 0;
 }

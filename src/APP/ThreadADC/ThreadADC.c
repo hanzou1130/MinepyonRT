@@ -3,6 +3,7 @@
 -------------------------------------------------------------------------------------------------*/
 #include "type.h"
 #include "ADC.h"
+#include "Debug.h"
 #include "Kernel.h"
 #include "LCD.h"
 #include "PORT.h"
@@ -90,7 +91,7 @@ void ThreadADC( void )
     for ( ; ; )
     {
         ThreadADC_Measure( );
-        LCD_Cprintf( threadAdcDisplay, 2U, 0U, "ADC: %04d", threadAdcValue );
+        Debug_CPrintf( &threadAdcDisplay->vdi, 2U, 0U, "ADC: %04d", threadAdcValue );
         Kernel_Wait( THREAD_ADC_INTERVAL_TICKS );
     }
 }

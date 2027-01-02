@@ -214,18 +214,15 @@ uint32 LCD_Transmit( LCD * device, uint8 row, const char * text )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    LCD_Cprintf
+    VDI_TransmitAt
 -------------------------------------------------------------------------------------------------*/
-uint32 LCD_Cprintf( LCD * device, uint8 row, uint8 column, const char * format, ... )
+uint32 VDI_TransmitAt( VDI * device, uint8 row, uint8 column, const char * formatted )
 {
-    char formatted[ LCD_COLUMNS + 1U ];
-    va_list arguments;
-
-    va_start( arguments, format );
-    vsnprintf( formatted, sizeof( formatted ), format, arguments );
-    va_end( arguments );
-
-    assert( device == &debugLcd );
+    if ( device == &usb.vdi )
+    {
+        return VDI_OK;
+    }
+    assert( device == &debugLcd.vdi );
     assert( lcdSuspended == 0U && peripheralsStopped == 0U );
     if ( row == 0U && column == 0U &&
          ( strcmp( formatted, "DEEPSTOP" ) == 0 || strcmp( formatted, "WAKEUP  " ) == 0 ) )
@@ -238,7 +235,6 @@ uint32 LCD_Cprintf( LCD * device, uint8 row, uint8 column, const char * format, 
          && ( expectedReceiveDisplay != NULL )
          && ( strcmp( formatted, expectedReceiveDisplay ) == 0 ) )
     {
-        assert( strcmp( format, "%-12.12s" ) == 0 );
         receivedDisplays ++;
         if ( lcdResult != RIIC_RESULT_OK )
         {

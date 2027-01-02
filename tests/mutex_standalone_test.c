@@ -25,8 +25,8 @@ uint32 CriticalPort_Enter( void )
 
         interruptMutex = NULL;
         mockPsw = 0x20U;
-        assert( MutexLock( mutex ) == MUTEX_INVALID );
-        assert( mockPsw == 0x20U );
+        MutexLock( mutex );
+        assert( mockPsw == 0x20U && mutex->owner != NULL );
         interruptRan = 1U;
     }
     mockPsw = previous | 0x20U;
@@ -75,30 +75,31 @@ int main( void )
     static const MutexBackend backend = { BackendLock , BackendUnlock };
 
     Mutex_Constructor( &first );
-    assert( MutexUnlock( &first ) == MUTEX_INVALID );
-    assert( MutexLock( &first ) == MUTEX_OK );
-    assert( MutexLock( &first ) == MUTEX_INVALID );
-    assert( MutexLock( &second ) == MUTEX_OK );
+    MutexUnlock( &first );
+    assert( first.owner == NULL );
+    MutexLock( &first );
+    MutexLock( &first );
+    MutexLock( &second );
+    assert( first.owner != NULL && second.owner != NULL );
     assert( Mutex_InstallBackend( &backend ) == MUTEX_INVALID );
     interruptMutex = &first;
-    assert( MutexUnlock( &first ) == MUTEX_OK );
-    assert( interruptRan == 1U && mockPsw == 0U );
+    MutexUnlock( &first );
+    assert( interruptRan == 1U && mockPsw == 0U && first.owner == NULL );
     assert( Mutex_InstallBackend( &backend ) == MUTEX_INVALID );
     mockPsw = 0x20U;
-    assert( MutexLock( &first ) == MUTEX_OK );
-    assert( MutexLock( &first ) == MUTEX_INVALID );
-    assert( MutexUnlock( &second ) == MUTEX_OK );
-    assert( MutexUnlock( &first ) == MUTEX_OK );
-    assert( mockPsw == 0x20U );
+    MutexLock( &first );
+    MutexUnlock( &second );
+    MutexUnlock( &first );
+    assert( mockPsw == 0x20U && first.owner == NULL && second.owner == NULL );
     mockPsw = 0U;
     assert( Mutex_InstallBackend( &backend ) == MUTEX_OK );
     assert( Mutex_InstallBackend( &backend ) == MUTEX_OK );
-    assert( MutexLock( &first ) == 17U );
-    assert( MutexUnlock( &first ) == 18U );
+    MutexLock( &first );
+    MutexUnlock( &first );
     backendPsw = 0x20U;
     mockPsw = backendPsw;
-    assert( MutexLock( &first ) == 17U );
-    assert( MutexUnlock( &first ) == 18U );
+    MutexLock( &first );
+    MutexUnlock( &first );
     assert( backendCalls == 4U && mockPsw == 0x20U );
     return 0;
 }

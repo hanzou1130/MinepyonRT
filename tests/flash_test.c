@@ -58,8 +58,6 @@ static uint8 registered[ ICU_CHANNEL_MAX ];
 static uint8 enabled[ ICU_CHANNEL_MAX ];
 static uint8 pendingIrq[ ICU_CHANNEL_MAX ];
 static uint8 locked;
-static uint8 lockFailure;
-static uint8 unlockFailure;
 static uint8 running;
 static uint8 freezeTicks;
 static uint32 ticks;
@@ -367,30 +365,20 @@ void __syncp( void )
 /*-------------------------------------------------------------------------------------------------
     MutexLock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexLock( Mutex *mutex )
+void MutexLock( Mutex *mutex )
 {
-    assert( mutex == &flashMutex );
-    if ( ( lockFailure != 0U ) || ( locked != 0U ) )
-    {
-        return KERNEL_INVALID;
-    }
+    assert( mutex == &flashMutex && locked == 0U );
     locked = 1U;
-    return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     MutexUnlock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexUnlock( Mutex *mutex )
+void MutexUnlock( Mutex *mutex )
 {
     Flush( );
     assert( mutex == &flashMutex && locked != 0U );
-    if ( unlockFailure != 0U )
-    {
-        return KERNEL_INVALID;
-    }
     locked = 0U;
-    return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -495,8 +483,6 @@ static void Reset( void )
     ignoreExit = 0U;
     ignoreClock = 0U;
     locked = 0U;
-    lockFailure = 0U;
-    unlockFailure = 0U;
     running = 1U;
     freezeTicks = 0U;
     ticks = 0UL;
@@ -766,32 +752,6 @@ static void TestECC( void )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    TestMutexFailures
--------------------------------------------------------------------------------------------------*/
-static void TestMutexFailures( void )
-{
-    Flash device;
-    uint32 calls;
-
-    Reset( );
-    Ready( &device );
-    lockFailure = 1U;
-    calls = registerAccesses;
-    assert( Flash_Write( &device , 0UL , source , 1U ) == FLASH_RESULT_KERNEL_ERROR );
-    assert( Flash_Initialize( &device , 120U ) == FLASH_RESULT_KERNEL_ERROR );
-    Flash_Destructor( &device );
-    assert( failCount == 1UL && flashOwner == &device && device.initialized != 0U );
-    assert( registerAccesses == calls );
-    lockFailure = 0U;
-    unlockFailure = 1U;
-    assert( Flash_Erase( &device , 0U , 1U ) == FLASH_RESULT_KERNEL_ERROR );
-    assert( failCount == 2UL );
-    unlockFailure = 0U;
-    assert( MutexUnlock( &flashMutex ) == KERNEL_OK );
-    Flash_Destructor( &device );
-}
-
-/*-------------------------------------------------------------------------------------------------
     TestConfiguration
 -------------------------------------------------------------------------------------------------*/
 static void TestConfiguration( void )
@@ -902,7 +862,6 @@ int main( void )
     TestRanges( );
     TestErrors( );
     TestECC( );
-    TestMutexFailures( );
     TestConfiguration( );
     TestTimeouts( );
     puts( "flash_test passed" );

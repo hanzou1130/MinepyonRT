@@ -9,6 +9,8 @@
 /*-------------------------------------------------------------------------------------------------
     include
 -------------------------------------------------------------------------------------------------*/
+#include    <stdarg.h>
+#include    <stdio.h>
 #include    "type.h"
 #include    "Debug.h"
 #include    "Kernel.h"
@@ -85,6 +87,28 @@ uint32 Debug_Receive( Debug * this, char * text, uint32 size )
 }
 
 /*-------------------------------------------------------------------------------------------------
+    Debug_CPrintf
+-------------------------------------------------------------------------------------------------*/
+uint32 Debug_CPrintf( VDI *device , uint8 x , uint8 y , const char *format , ... )
+{
+    char    message[ 80 ];
+    va_list arg;
+    uint32  result;
+
+    va_start( arg , format );
+    vsprintf( message , format , arg );
+    va_end( arg );
+
+    result = VDI_TransmitAt( device , x , y , message );
+    /* Mirrored after the device write, which waits while the LCD is suspended for DeepSTOP. */
+    if ( device != &usb.vdi )
+    {
+        VDI_TransmitAt( &usb.vdi , x , y , message );
+    }
+    return result;
+}
+
+/*-------------------------------------------------------------------------------------------------
     Kernel_DebugConfigure
 -------------------------------------------------------------------------------------------------*/
 void Kernel_DebugConfigure( Debug * debug )
@@ -106,6 +130,6 @@ void Kernel_Debug( void )
             Kernel_Fail( );
             return;
         }
-        LCD_Cprintf( &debugLcd, 2U, 0U, "%-12.12s", message );
+        Debug_CPrintf( &debugLcd.vdi, 2U, 0U, "%-12.12s", message );
     }
 }

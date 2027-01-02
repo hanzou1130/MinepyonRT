@@ -28,21 +28,19 @@ static uint8 monitorLocked;
 /*-------------------------------------------------------------------------------------------------
     MutexLock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexLock( Mutex *mutex )
+void MutexLock( Mutex *mutex )
 {
     assert( mutex == &monitor.mutex && mockPsw == 0U && monitorLocked == 0U );
     monitorLocked = 1U;
-    return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     MutexUnlock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexUnlock( Mutex *mutex )
+void MutexUnlock( Mutex *mutex )
 {
     assert( mutex == &monitor.mutex && mockPsw == 0U && monitorLocked != 0U );
     monitorLocked = 0U;
-    return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------

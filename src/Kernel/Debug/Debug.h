@@ -35,6 +35,9 @@ void Debug_TransmitApplication( const char *text );
 void    Debug_Constructor   ( Debug *this , VDI  *device );
 uint32  Debug_Transmit      ( Debug *this , const char *text );
 uint32  Debug_Receive       ( Debug *this , char *text , uint32 size );
+/* x is the row and y is the column. The formatted text must fit in 79 characters.
+   Output to other devices is also mirrored to the serial port. */
+uint32  Debug_CPrintf       ( VDI *device , uint8 x , uint8 y , const char *format , ... );
 
 /* Configure the single debug thread before starting it; the Debug object and
    its device must outlive the thread. */

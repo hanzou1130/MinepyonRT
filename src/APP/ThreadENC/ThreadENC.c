@@ -3,6 +3,7 @@
 -------------------------------------------------------------------------------------------------*/
 #include <stdio.h>
 #include "type.h"
+#include "Debug.h"
 #include "ENC.h"
 #include "Kernel.h"
 #include "LCD.h"
@@ -198,14 +199,8 @@ void ThreadENC( void )
             lcdCount = displayCount;
             sprintf( message , "ENC: %+ld\r\n" , ( long )displayCount );
             threadEncTransmit( message );
-            if ( LCD_Cprintf( threadEncDisplay, THREAD_ENC_LCD_ROW, 0U,
-                              "ENC: %+ld ", ( long )displayCount ) != RIIC_RESULT_OK )
-            {
-                PORT_Write( &threadEncLed , PORT_LEVEL_LOW );
-                ENC_Destructor( &threadEncoder );
-                Kernel_Fail( );
-                return;
-            }
+            Debug_CPrintf( &threadEncDisplay->vdi, THREAD_ENC_LCD_ROW, 0U,
+                           "ENC: %+ld ", ( long )displayCount );
         }
         if ( ENC_WaitChange( &threadEncoder ) != ENC_RESULT_OK )
         {

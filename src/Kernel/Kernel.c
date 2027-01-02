@@ -325,7 +325,8 @@ uint32 Kernel_Start( void )
     {
         return KERNEL_INVALID;
     }
-    LCD_Cprintf ( Debug_GetDisplay( ) , 0  , 0 , "MinepyonRT" );
+    /* LCD only: serial transmission needs the running scheduler. */
+    VDI_TransmitAt( &Debug_GetDisplay( )->vdi , 0U , 0U , "MinepyonRT" );
 
     Kernel_DI( );
     //  IdleThread
@@ -363,18 +364,12 @@ void Kernel_Spinlock( uint32 us )
     {
         Kernel_Fail( );
     }
-    if ( MutexLock( &spinMutex ) != MUTEX_OK )
-    {
-        Kernel_Fail( );
-    }
+    MutexLock( &spinMutex );
     if ( Profiler_WaitUs( &kernelProfiler, us ) == 0U )
     {
         Kernel_Fail( );
     }
-    if ( MutexUnlock( &spinMutex ) != MUTEX_OK )
-    {
-        Kernel_Fail( );
-    }
+    MutexUnlock( &spinMutex );
 }
 
 /*-------------------------------------------------------------------------------------------------

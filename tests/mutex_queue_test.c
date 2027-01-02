@@ -15,6 +15,10 @@
 #include "../src/Kernel/Kernel_Priority.c"
 #include "../src/Kernel/Interrupt.c"
 
+/* MutexLock/MutexUnlock are void, so results are checked at the kernel backend. */
+#define MutexLock( mutex )      MutexKernel_Lock( mutex )
+#define MutexUnlock( mutex )    MutexKernel_Unlock( mutex )
+
 TCB *volatile ExeThread;
 TCB idleThread;
 MtxQueueEntry MtxQueue[ KERNEL_MAX_THREADS ];

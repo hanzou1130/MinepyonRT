@@ -34,6 +34,18 @@ private:
     bool hasIdle_ = false;
 };
 
+class VirtualLcd
+{
+public:
+    void Reset();
+    // Returns false for lines that are not a positioned write.
+    bool PushLine(const std::string& line);
+    std::string Text() const;
+
+private:
+    std::vector<std::string> rows_;
+};
+
 class LineFramer
 {
 public:

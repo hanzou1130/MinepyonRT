@@ -36,21 +36,19 @@ void Mutex_Constructor( Mutex *mutex )
 /*-------------------------------------------------------------------------------------------------
     MutexLock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexLock( Mutex *mutex )
+void MutexLock( Mutex *mutex )
 {
     assert( mutex != NULL && locked == 0U );
     locked = 1U;
-    return MUTEX_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     MutexUnlock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexUnlock( Mutex *mutex )
+void MutexUnlock( Mutex *mutex )
 {
     assert( mutex != NULL && locked != 0U );
     locked = 0U;
-    return MUTEX_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -120,14 +118,14 @@ uint32 BME_Measure( BME *sensor , BME_Sample *sample )
 }
 
 /*-------------------------------------------------------------------------------------------------
-    LCD_Cprintf
+    Debug_CPrintf
 -------------------------------------------------------------------------------------------------*/
-uint32 LCD_Cprintf( LCD *display , uint8 row , uint8 column , const char *format , ... )
+uint32 Debug_CPrintf( VDI *device , uint8 row , uint8 column , const char *format , ... )
 {
     char text[ 64 ];
     va_list arguments;
 
-    assert( display == expectedDisplay && row == 1U && column == 0U && locked == 0U );
+    assert( device == &expectedDisplay->vdi && row == 1U && column == 0U && locked == 0U );
     va_start( arguments , format );
     vsnprintf( text , sizeof( text ) , format , arguments );
     va_end( arguments );

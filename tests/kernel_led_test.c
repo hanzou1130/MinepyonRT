@@ -187,9 +187,9 @@ uint32 LCD_Initialize( LCD *device )
     return RIIC_RESULT_OK;
 }
 
-uint32 LCD_Cprintf( LCD *device , uint8 row , uint8 column , const char *text , ... )
+uint32 VDI_TransmitAt( VDI *device , uint8 row , uint8 column , const char *text )
 {
-    assert( device == &configuredLcd && row == 0U && column == 0U );
+    assert( device == &configuredLcd.vdi && row == 0U && column == 0U );
     assert( strcmp( text , "MinepyonRT" ) == 0 && configurationStep == 11U );
     startupLabels++;
     return RIIC_RESULT_OK;

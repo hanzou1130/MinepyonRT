@@ -34,11 +34,11 @@ uint32 SR04_Measure( SR04 *sensor, uint32 *distance )
     return measureResult;
 }
 
-uint32 LCD_Cprintf( LCD *display, uint8 row, uint8 column, const char *format, ... )
+uint32 Debug_CPrintf( VDI *device, uint8 row, uint8 column, const char *format, ... )
 {
     va_list arguments;
 
-    assert( display == expectedDisplay && row == 1U && column == 0U );
+    assert( device == &expectedDisplay->vdi && row == 1U && column == 0U );
     va_start( arguments, format );
     vsnprintf( output, sizeof( output ), format, arguments );
     va_end( arguments );

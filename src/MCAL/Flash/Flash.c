@@ -55,11 +55,7 @@ static uint8 flashResetRequired;
 -------------------------------------------------------------------------------------------------*/
 static uint32 Flash_Unlock( uint32 result )
 {
-    if ( MutexUnlock( &flashMutex ) != KERNEL_OK )
-    {
-        Kernel_Fail( );
-        return FLASH_RESULT_KERNEL_ERROR;
-    }
+    MutexUnlock( &flashMutex );
     return result;
 }
 
@@ -68,10 +64,7 @@ static uint32 Flash_Unlock( uint32 result )
 -------------------------------------------------------------------------------------------------*/
 static uint32 Flash_Lock( Flash *this )
 {
-    if ( MutexLock( &flashMutex ) != KERNEL_OK )
-    {
-        return FLASH_RESULT_KERNEL_ERROR;
-    }
+    MutexLock( &flashMutex );
     if ( ( flashOwner != this )
          || ( this->initialized == 0U ) )
     {
@@ -419,11 +412,7 @@ void Flash_Constructor( Flash *this )
 -------------------------------------------------------------------------------------------------*/
 void Flash_Destructor( Flash *this )
 {
-    if ( MutexLock( &flashMutex ) != KERNEL_OK )
-    {
-        Kernel_Fail( );
-        return;
-    }
+    MutexLock( &flashMutex );
     this->initialized = 0U;
     if ( flashOwner == this )
     {
@@ -450,10 +439,7 @@ uint32 Flash_Initialize( Flash *this , uint16 cpuFrequencyMHz )
     uint32 result;
     uint16 frequency;
 
-    if ( MutexLock( &flashMutex ) != KERNEL_OK )
-    {
-        return FLASH_RESULT_KERNEL_ERROR;
-    }
+    MutexLock( &flashMutex );
     if ( ( flashOwner != NULL )
          && ( flashOwner != this ) )
     {

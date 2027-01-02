@@ -2,6 +2,7 @@
     include
 -------------------------------------------------------------------------------------------------*/
 #include <stddef.h>
+#include <stdio.h>
 #include "type.h"
 #include "ICU.h"
 #include "Kernel.h"
@@ -612,6 +613,31 @@ static uint32 RLIN3_Transmit( VDI * this, const char * text )
 }
 
 /*-------------------------------------------------------------------------------------------------
+    RLIN3_TransmitAt
+-------------------------------------------------------------------------------------------------*/
+static uint32 RLIN3_TransmitAt( VDI * this, uint8 x, uint8 y, const char * text )
+{
+    char   position[ 12 ];
+    uint32 result;
+
+    /* ANSI cursor position; the terminal counts from 1. */
+    sprintf( position , "\x1b[%u;%uH" , x + 1U , y + 1U );
+    MutexLock( &serialMutex );
+    result = RLIN3_TransmitUnlocked( this, position );
+    if ( result == VDI_OK )
+    {
+        result = RLIN3_TransmitUnlocked( this, text );
+    }
+    if ( result == VDI_OK )
+    {
+        /* The line end tells the receiver where the text ends. */
+        result = RLIN3_TransmitUnlocked( this, "\r\n" );
+    }
+    MutexUnlock( &serialMutex );
+    return RLIN3_CheckResult( result );
+}
+
+/*-------------------------------------------------------------------------------------------------
     RLIN3_Receive
 -------------------------------------------------------------------------------------------------*/
 static uint32 RLIN3_Receive( VDI *this, char *text, uint32 size )
@@ -721,6 +747,7 @@ void RLIN3_Constructor( RLIN3 * this, uint8 unit )
     this->vdi.Transmit  = RLIN3_Transmit;
     this->vdi.Receive   = RLIN3_Receive;
     this->vdi.context   = this;
+    this->vdi.TransmitAt = RLIN3_TransmitAt;
 
     Kernel_EventInit( & this->rxEvent );
     Kernel_EventInit( & this->txEvent );

@@ -45,10 +45,13 @@ struct App
     HWND reportTime = nullptr;
     HWND rates = nullptr;
     HWND log = nullptr;
+    HWND lcd = nullptr;
     HWND warning = nullptr;
     HFONT font = nullptr;
+    HFONT lcdFont = nullptr;
     SerialReceiver serial;
     profiler::Parser parser;
+    profiler::VirtualLcd virtualLcd;
     profiler::Report report;
     std::mutex mutex;
     std::deque<Message> queue;
@@ -65,6 +68,29 @@ struct App
     ~App()
     {
         if (font != nullptr) DeleteObject(font);
+        if (lcdFont != nullptr) DeleteObject(lcdFont);
+    }
+
+    void ShowLcd()
+    {
+        const std::string text = virtualLcd.Text();
+        // Replacing the text scrolls an edit control to the top left, so scroll back afterwards.
+        const LRESULT line = SendMessageW(lcd, EM_GETFIRSTVISIBLELINE, 0, 0);
+        const LRESULT index = SendMessageW(lcd, EM_LINEINDEX, line, 0);
+        const int oldX = static_cast<short>(LOWORD(SendMessageW(lcd, EM_POSFROMCHAR, index, 0)));
+        SendMessageW(lcd, WM_SETREDRAW, FALSE, 0);
+        SetWindowTextW(lcd, std::wstring(text.begin(), text.end()).c_str());
+        const int newX = static_cast<short>(LOWORD(SendMessageW(lcd, EM_POSFROMCHAR, 0, 0)));
+        TEXTMETRICW metrics{};
+        const HDC dc = GetDC(lcd);
+        const HGDIOBJ previousFont = SelectObject(dc, lcdFont);
+        GetTextMetricsW(dc, &metrics);
+        SelectObject(dc, previousFont);
+        ReleaseDC(lcd, dc);
+        const LONG width = std::max(1L, metrics.tmAveCharWidth);
+        SendMessageW(lcd, EM_LINESCROLL, (newX - oldX) / width, line);
+        SendMessageW(lcd, WM_SETREDRAW, TRUE, 0);
+        RedrawWindow(lcd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
     }
 
     void Queue(Message::Kind kind, const std::string& text)
@@ -99,6 +125,8 @@ struct App
     void ResetSession()
     {
         parser.Reset();
+        virtualLcd.Reset();
+        ShowLcd();
         report = {};
         hasReport = false;
         updated = 0;
@@ -239,6 +267,8 @@ struct App
     void DemoReport()
     {
         ++demoTick;
+        Queue(Message::Kind::Line, "\x1b[1;1HMinepyonRT");
+        Queue(Message::Kind::Line, "\x1b[2;1HCNT: " + std::to_string(demoTick));
         profiler::Report next;
         next.threads = {{"ThreadA", 500U + (demoTick % 20U) * 100U},
                         {"ThreadADC", 1000U + (demoTick % 30U) * 100U}};
@@ -280,6 +310,11 @@ struct App
             const std::wstring text(message.text.begin(), message.text.end());
             if (message.kind == Message::Kind::Line)
             {
+                if (virtualLcd.PushLine(message.text))
+                {
+                    ShowLcd();
+                    continue;
+                }
                 const bool loadLine = !text.empty() && text.back() == L'%'
                     && (text.rfind(L"Thread", 0) == 0 || text.rfind(L"Idle:", 0) == 0
                         || text.rfind(L"CPU:", 0) == 0);
@@ -340,10 +375,12 @@ void Layout(App& app, int width, int height)
     MoveWindow(app.loadLog, margin + inner - 175, 47, 175, 23, TRUE);
     MoveWindow(app.reportTime, margin, 73, inner, 23, TRUE);
     const int body = std::max(200, height - 150);
+    const int topHeight = body / 2;
     const int ratesWidth = width / 2;
-    const int logLeft = margin + ratesWidth + 5;
-    MoveWindow(app.rates, margin, 100, ratesWidth, body, TRUE);
-    MoveWindow(app.log, logLeft, 100, width - margin - logLeft, body, TRUE);
+    const int lcdLeft = margin + ratesWidth + 5;
+    MoveWindow(app.rates, margin, 100, ratesWidth, topHeight, TRUE);
+    MoveWindow(app.lcd, lcdLeft, 100, width - margin - lcdLeft, topHeight, TRUE);
+    MoveWindow(app.log, margin, 100 + topHeight + 6, width - margin * 2, body - topHeight - 6, TRUE);
     MoveWindow(app.warning, margin, height - 40, inner, 28, TRUE);
 }
 
@@ -492,6 +529,14 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         app->log = Control(hwnd, L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL
                            | ES_AUTOHSCROLL | WS_VSCROLL | WS_HSCROLL | WS_BORDER, 0);
         app->warning = Control(hwnd, L"STATIC", L"", 0, 0);
+        app->lcd = Control(hwnd, L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL
+                           | ES_AUTOHSCROLL | WS_VSCROLL | WS_HSCROLL | WS_BORDER, 0);
+        app->lcdFont = CreateFontW(fontHeight, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                   DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                   CLEARTYPE_QUALITY, FIXED_PITCH | FF_DONTCARE, L"Consolas");
+        if (app->lcd == nullptr || app->lcdFont == nullptr) return -1;
+        SendMessageW(app->lcd, WM_SETFONT, reinterpret_cast<WPARAM>(app->lcdFont), TRUE);
+        app->ShowLcd();
         for (HWND child : {app->portsLabel, app->baudLabel, app->ports, app->baud,
                            app->refresh, app->connect, app->disconnect,
                            app->status, app->loadLog, app->reportTime, app->rates, app->log, app->warning})
@@ -541,6 +586,22 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         {
             DrawRate(*app, *reinterpret_cast<DRAWITEMSTRUCT*>(lParam));
             return TRUE;
+        }
+        break;
+    case WM_CTLCOLORSTATIC:
+        /* A read-only edit control also sends this message. */
+        if (reinterpret_cast<HWND>(lParam) == app->log)
+        {
+            SetBkColor(reinterpret_cast<HDC>(wParam), RGB(255, 255, 255));
+            return reinterpret_cast<LRESULT>(GetStockObject(WHITE_BRUSH));
+        }
+        if (reinterpret_cast<HWND>(lParam) == app->lcd)
+        {
+            const HDC dc = reinterpret_cast<HDC>(wParam);
+            SetTextColor(dc, RGB(255, 255, 255));
+            SetBkColor(dc, RGB(0x60, 0x60, 0xFF));
+            SetDCBrushColor(dc, RGB(0x60, 0x60, 0xFF));
+            return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
         }
         break;
     case WM_TIMER:

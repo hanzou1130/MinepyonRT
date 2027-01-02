@@ -1,5 +1,6 @@
 #include "ProfilerProtocol.h"
 
+#include <cstdio>
 #include <utility>
 
 namespace profiler
@@ -155,6 +156,42 @@ std::optional<Report> Parser::PushLine(std::string_view line)
     return std::nullopt;
 }
 
+void VirtualLcd::Reset()
+{
+    rows_.clear();
+}
+
+bool VirtualLcd::PushLine(const std::string& line)
+{
+    unsigned row = 0;
+    unsigned column = 0;
+    int length = 0;
+    // The field width bounds the buffer size even if the serial data is garbled.
+    if (sscanf_s(line.c_str(), "\x1b[%3u;%3uH%n", &row, &column, &length) != 2 || length == 0)
+    {
+        return false;
+    }
+    // ANSI positions count from 1, and 0 means 1.
+    row = row > 0U ? row - 1U : 0U;
+    column = column > 0U ? column - 1U : 0U;
+    const std::string text = line.substr(length);
+    if (rows_.size() <= row) rows_.resize(row + 1U);
+    std::string& cells = rows_[row];
+    if (cells.size() < column + text.size()) cells.resize(column + text.size(), ' ');
+    cells.replace(column, text.size(), text);
+    return true;
+}
+
+std::string VirtualLcd::Text() const
+{
+    std::string text;
+    for (const std::string& row : rows_)
+    {
+        text += row + "\r\n";
+    }
+    return text;
+}
+
 void LineFramer::Feed(const char* data, std::size_t size, const Sink& line, const Sink& warning)
 {
     for (std::size_t i = 0; i < size; ++i)
@@ -182,7 +219,7 @@ void LineFramer::Feed(const char* data, std::size_t size, const Sink& line, cons
                 discarding_ = true;
                 warning("Serial line exceeded 4096 bytes; discarded until the next LF.");
             }
-            else if ((value < 32U && value != '\t' && value != '\r') || value > 126U)
+            else if ((value < 32U && value != '\t' && value != '\r' && value != 0x1BU) || value > 126U)
             {
                 if (!invalid_)
                 {

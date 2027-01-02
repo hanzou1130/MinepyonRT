@@ -99,5 +99,13 @@ int main()
     framer.Feed(data.data(), data.size(), line, warning);
     Check(lines.size() == 6 && lines.back() == "recovered",
         "Serial error did not discard the affected line");
+
+    profiler::VirtualLcd lcd;
+    data = "\x1b[2;19HABC\r\n";
+    framer.Feed(data.data(), data.size(), line, warning);
+    Check(lcd.PushLine(lines.back()), "Positioned write rejected");
+    Check(!lcd.PushLine("CPU: 1.00%"), "Log line written to the LCD");
+    Check(lcd.PushLine("\x1b[2;1Hxy"), "Overwrite rejected");
+    Check(lcd.Text() == "\r\nxy" + std::string(16, ' ') + "ABC\r\n", "Virtual LCD contents differ");
     std::cout << "Profiler protocol tests passed.\n";
 }

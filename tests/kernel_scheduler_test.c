@@ -53,6 +53,10 @@ static uint32 timerResult;
 #include "../src/Kernel/DLINK/DLINK.c"
 #include "../src/Kernel/Queue/Queue.c"
 
+/* MutexLock/MutexUnlock are void, so results are checked at the kernel backend. */
+#define MutexLock( mutex )      MutexKernel_Lock( mutex )
+#define MutexUnlock( mutex )    MutexKernel_Unlock( mutex )
+
 #define currentThread ExeThread
 #define Kernel_RemoveCurrentThread Kernel_RemoveExeThread
 #define Kernel_EnqueueThread Kernel_PushThread
@@ -471,10 +475,6 @@ int main( void )
     assert( spinWaitCalls == 3U && spinMutex.owner == &bootThread );
     assert( MutexUnlock( &spinMutex ) == MUTEX_OK );
     assert( interruptDepth == 0U && mockLocked == 0U );
-    assert( MutexLock( &spinMutex ) == MUTEX_OK );
-    TestSpinFailure( 10U );
-    assert( spinWaitCalls == 3U );
-    assert( MutexUnlock( &spinMutex ) == MUTEX_OK );
     spinWaitResult = 1U;
     kernelProfiler.timerActive = 1U;
     kernelProfiler.timingPrevious = 20U;
@@ -502,8 +502,6 @@ int main( void )
     assert( Kernel_IsThreadContext( ) != 0U );
     testPsw = 0x20U;
     assert( Kernel_IsThreadContext( ) == 0U );
-    TestSpinFailure( 10U );
-    assert( spinMutex.owner == NULL && spinWaitCalls == 3U );
     testPsw = 0U;
     for ( i = 0U; i < KERNEL_PRIORITY_LEVELS; i ++ )
     {

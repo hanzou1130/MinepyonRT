@@ -39,6 +39,18 @@ inline  uint32 VDI_Transmit( VDI * this, const char * text )
 }
 
 /*-------------------------------------------------------------------------------------------------
+    VDI_TransmitAt
+-------------------------------------------------------------------------------------------------*/
+uint32 VDI_TransmitAt( VDI * this, uint8 x, uint8 y, const char * text )
+{
+    if ( this->TransmitAt == NULL )
+    {
+        return VDI_CheckResult( VDI_INVALID );
+    }
+    return VDI_CheckResult( this->TransmitAt( this, x, y, text ) );
+}
+
+/*-------------------------------------------------------------------------------------------------
     VDI_Receive
 -------------------------------------------------------------------------------------------------*/
 inline  uint32 VDI_Receive( VDI * this, char * text, uint32 size )

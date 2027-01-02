@@ -63,17 +63,6 @@ static uint8 canModuleClaimed;
 static uint8 canModuleReady;
 
 /*-------------------------------------------------------------------------------------------------
-    CAN_Unlock
--------------------------------------------------------------------------------------------------*/
-static void CAN_Unlock( Mutex *mutex )
-{
-    if ( MutexUnlock( mutex ) != KERNEL_OK )
-    {
-        Kernel_Fail( );
-    }
-}
-
-/*-------------------------------------------------------------------------------------------------
     CAN_Signal
 -------------------------------------------------------------------------------------------------*/
 static void CAN_Signal( Kernel_Event *event )
@@ -394,24 +383,11 @@ static void CAN_ConfigurePin( PORT *port , uint8 functionNo , uint8 direction )
 /*-------------------------------------------------------------------------------------------------
     CAN_LockLifecycle
 -------------------------------------------------------------------------------------------------*/
-static uint32 CAN_LockLifecycle( CAN *this )
+static void CAN_LockLifecycle( CAN *this )
 {
-    if ( MutexLock( &canModuleMutex ) != KERNEL_OK )
-    {
-        return CAN_RESULT_BUSY;
-    }
-    if ( MutexLock( &this->transmitMutex ) != KERNEL_OK )
-    {
-        CAN_Unlock( &canModuleMutex );
-        return CAN_RESULT_BUSY;
-    }
-    if ( MutexLock( &this->receiveMutex ) != KERNEL_OK )
-    {
-        CAN_Unlock( &this->transmitMutex );
-        CAN_Unlock( &canModuleMutex );
-        return CAN_RESULT_BUSY;
-    }
-    return CAN_RESULT_OK;
+    MutexLock( &canModuleMutex );
+    MutexLock( &this->transmitMutex );
+    MutexLock( &this->receiveMutex );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -419,9 +395,9 @@ static uint32 CAN_LockLifecycle( CAN *this )
 -------------------------------------------------------------------------------------------------*/
 static void CAN_UnlockLifecycle( CAN *this )
 {
-    CAN_Unlock( &this->receiveMutex );
-    CAN_Unlock( &this->transmitMutex );
-    CAN_Unlock( &canModuleMutex );
+    MutexUnlock( &this->receiveMutex );
+    MutexUnlock( &this->transmitMutex );
+    MutexUnlock( &canModuleMutex );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -479,11 +455,7 @@ uint32 CAN_Initialize( CAN *this , const CAN_Config *config )
     {
         return CAN_RESULT_CLOCK_ERROR;
     }
-    result = CAN_LockLifecycle( this );
-    if ( result != CAN_RESULT_OK )
-    {
-        return result;
-    }
+    CAN_LockLifecycle( this );
     if ( ( canOwners[ channel ] != NULL )
          && ( canOwners[ channel ] != this ) )
     {
@@ -577,11 +549,7 @@ void CAN_Destructor( CAN *this )
     {
         return;
     }
-    if ( CAN_LockLifecycle( this ) != CAN_RESULT_OK )
-    {
-        Kernel_Fail( );
-        return;
-    }
+    CAN_LockLifecycle( this );
     if ( canOwners[ channel ] == this )
     {
         interrupt = canErrorInterrupts[ channel ];
@@ -705,10 +673,7 @@ uint32 CAN_Send( CAN *this , const CAN_Frame *frame , uint32 timeoutTicks )
     {
         return CAN_RESULT_NOT_READY;
     }
-    if ( MutexLock( &this->transmitMutex ) != KERNEL_OK )
-    {
-        return CAN_RESULT_BUSY;
-    }
+    MutexLock( &this->transmitMutex );
     Kernel_DI( );
     result = this->fault;
     if ( this->initialized != 0U )
@@ -744,7 +709,7 @@ uint32 CAN_Send( CAN *this , const CAN_Frame *frame , uint32 timeoutTicks )
         }
     }
     Kernel_EI( );
-    CAN_Unlock( &this->transmitMutex );
+    MutexUnlock( &this->transmitMutex );
     return result;
 }
 
@@ -763,10 +728,7 @@ uint32 CAN_Receive( CAN *this , CAN_Frame *frame , uint32 timeoutTicks )
     {
         return CAN_RESULT_NOT_READY;
     }
-    if ( MutexLock( &this->receiveMutex ) != KERNEL_OK )
-    {
-        return CAN_RESULT_BUSY;
-    }
+    MutexLock( &this->receiveMutex );
     start = Kernel_GetTicks( );
     for ( ; ; )
     {
@@ -831,6 +793,6 @@ uint32 CAN_Receive( CAN *this , CAN_Frame *frame , uint32 timeoutTicks )
             break;
         }
     }
-    CAN_Unlock( &this->receiveMutex );
+    MutexUnlock( &this->receiveMutex );
     return result;
 }

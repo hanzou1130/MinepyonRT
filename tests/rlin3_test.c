@@ -60,49 +60,47 @@ static void FeedInput( const char * input )
 /*-------------------------------------------------------------------------------------------------
     MutexLock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexLock( Mutex * mutex )
+void MutexLock( Mutex * mutex )
 {
     assert( mockPsw == 0U );
     if ( mutex == &portMutex )
     {
         assert( portLocked == 0 );
         portLocked = 1;
-        return KERNEL_OK;
+        return;
     }
     if ( mutex == & receiveMutex )
     {
         assert( receiveLocked == 0 );
         receiveLocked = 1;
-        return KERNEL_OK;
+        return;
     }
     assert( mutex == &serialMutex && serialLocked == 0 );
     serialLocked = 1;
     serialLocks ++;
-    return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     MutexUnlock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexUnlock( Mutex * mutex )
+void MutexUnlock( Mutex * mutex )
 {
     assert( mockPsw == 0U );
     if ( mutex == &portMutex )
     {
         assert( portLocked != 0 );
         portLocked = 0;
-        return KERNEL_OK;
+        return;
     }
     if ( mutex == & receiveMutex )
     {
         assert( receiveLocked != 0 );
         receiveLocked = 0;
-        return KERNEL_OK;
+        return;
     }
     assert( mutex == & serialMutex && serialLocked != 0 );
     serialLocked = 0;
     serialUnlocks ++;
-    return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------

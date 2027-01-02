@@ -4,6 +4,7 @@
 #include "type.h"
 #include "BME.h"
 #include "CSIH.h"
+#include "Debug.h"
 #include "Kernel.h"
 #include "LCD.h"
 #include "Mutex.h"
@@ -74,11 +75,7 @@ void ThreadBME_Deepstop( void )
 {
     uint32 result;
 
-    if ( MutexLock( &threadBmeMutex ) != MUTEX_OK )
-    {
-        Kernel_Fail( );
-        return;
-    }
+    MutexLock( &threadBmeMutex );
     if ( threadBmeStarted != 0U )
     {
         CSIH_Destructor( &threadBmeBus );
@@ -94,10 +91,7 @@ void ThreadBME_Deepstop( void )
             return;
         }
     }
-    if ( MutexUnlock( &threadBmeMutex ) != MUTEX_OK )
-    {
-        Kernel_Fail( );
-    }
+    MutexUnlock( &threadBmeMutex );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -111,21 +105,13 @@ void ThreadBME( void )
     uint32 elapsed;
     int32 temperature;
 
-    if ( MutexLock( &threadBmeMutex ) != MUTEX_OK )
-    {
-        Kernel_Fail( );
-        return;
-    }
+    MutexLock( &threadBmeMutex );
     result = ThreadBME_Initialize( );
     if ( result == BME_OK )
     {
         threadBmeStarted = 1U;
     }
-    if ( MutexUnlock( &threadBmeMutex ) != MUTEX_OK )
-    {
-        Kernel_Fail( );
-        return;
-    }
+    MutexUnlock( &threadBmeMutex );
     if ( result != BME_OK )
     {
         Kernel_Fail( );
@@ -134,31 +120,19 @@ void ThreadBME( void )
     for ( ; ; )
     {
         started = Kernel_GetTicks( );
-        if ( MutexLock( &threadBmeMutex ) != MUTEX_OK )
-        {
-            Kernel_Fail( );
-            return;
-        }
+        MutexLock( &threadBmeMutex );
         result = BME_Measure( &threadBmeSensor , &sample );
-        if ( MutexUnlock( &threadBmeMutex ) != MUTEX_OK )
-        {
-            Kernel_Fail( );
-            return;
-        }
+        MutexUnlock( &threadBmeMutex );
         if ( result != BME_OK )
         {
             Kernel_Fail( );
             return;
         }
         temperature = ( sample.temperature + ( sample.temperature < 0 ? -50 : 50 ) ) / 100;
-        if ( LCD_Cprintf( threadBmeDisplay , THREAD_BME_LCD_ROW , 0U ,
-                          "T%+04ld H%03lu P%04lu    " , ( long )temperature ,
-                          ( unsigned long )( ( sample.humidity + 500U ) / 1000U ) ,
-                          ( unsigned long )( ( sample.pressure + 50U ) / 100U ) ) != 0U )
-        {
-            Kernel_Fail( );
-            return;
-        }
+        Debug_CPrintf( &threadBmeDisplay->vdi , THREAD_BME_LCD_ROW , 0U ,
+                       "T%+04ld H%03lu P%04lu    " , ( long )temperature ,
+                       ( unsigned long )( ( sample.humidity + 500U ) / 1000U ) ,
+                       ( unsigned long )( ( sample.pressure + 50U ) / 100U ) );
         elapsed = Kernel_GetTicks( ) - started;
         if ( ( elapsed < THREAD_BME_INTERVAL_TICKS )
              && ( Kernel_Wait( THREAD_BME_INTERVAL_TICKS - elapsed ) != KERNEL_OK ) )

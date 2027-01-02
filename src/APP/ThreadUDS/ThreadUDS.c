@@ -10,6 +10,7 @@
     include
 -------------------------------------------------------------------------------------------------*/
 #include "type.h"
+#include "Debug.h"
 #include "Kernel.h"
 #include "LCD.h"
 #include "RIIC.h"
@@ -70,11 +71,11 @@ void ThreadUDS( void )
             lcdDistance = distance;
             if ( distance != 0U )
             {
-                LCD_Cprintf( threadUdsDisplay, THREAD_UDS_LCD_ROW, 0U, "UDS: %3lu cm         ", ( unsigned long )distance );
+                Debug_CPrintf( &threadUdsDisplay->vdi, THREAD_UDS_LCD_ROW, 0U, "UDS: %3lu cm         ", ( unsigned long )distance );
             }
             else
             {
-                LCD_Cprintf( threadUdsDisplay , THREAD_UDS_LCD_ROW , 0U , "UDS: --- cm         " );
+                Debug_CPrintf( &threadUdsDisplay->vdi , THREAD_UDS_LCD_ROW , 0U , "UDS: --- cm         " );
             }
         }
 

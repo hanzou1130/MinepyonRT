@@ -33,23 +33,21 @@ void Kernel_Fail( void )
 /*-------------------------------------------------------------------------------------------------
     MutexLock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexLock( Mutex * mutex )
+void MutexLock( Mutex * mutex )
 {
     assert( mutex == &lcd.mutex && locked == 0U );
     locked = 1U;
     lockCalls ++;
-    return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     MutexUnlock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexUnlock( Mutex * mutex )
+void MutexUnlock( Mutex * mutex )
 {
     assert( mutex == & lcd.mutex && locked != 0U );
     locked = 0U;
     unlockCalls ++;
-    return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -96,7 +94,7 @@ int main( void )
     lockCalls = 0U;
     unlockCalls = 0U;
 
-    assert( LCD_Cprintf( &lcd, 1U, 10U, "%s%02u", "A", 7U ) == RIIC_RESULT_OK );
+    assert( Debug_CPrintf( &lcd.vdi, 1U, 10U, "%s%02u", "A", 7U ) == VDI_OK );
     assert( lockCalls == 1U && unlockCalls == 1U && locked == 0U );
     assert( writeCount == 16U );
     assert( ByteAt( 0U ) == 0xCAU );
@@ -104,17 +102,17 @@ int main( void )
     assert( ( writes[ 0 ] & LCD_RS ) == 0U && ( writes[ 4 ] & LCD_RS ) != 0U );
 
     writeCount = 0U;
-    assert( LCD_Cprintf( &lcd, 0U, 0U, "%s", "12345678901234567890" ) == RIIC_RESULT_OK );
+    assert( Debug_CPrintf( &lcd.vdi, 0U, 0U, "%s", "12345678901234567890" ) == VDI_OK );
     assert( writeCount == 84U && ByteAt( 80U ) == '0' );
 
     writeCount = 0U;
-    assert( LCD_Cprintf( &lcd, 2U, 19U, "%s", "A" ) == RIIC_RESULT_OK );
+    assert( Debug_CPrintf( &lcd.vdi, 2U, 19U, "%s", "A" ) == VDI_OK );
     assert( writeCount == 8U );
     assert( ByteAt( 0U ) == 0xA7U && ByteAt( 4U ) == 'A' );
 
     writeCount = 0U;
-    assert( LCD_Cprintf( &lcd, 4U, 0U, "%s", "A" ) == RIIC_RESULT_INVALID );
-    assert( LCD_Cprintf( &lcd, 0U, 20U, "%s", "A" ) == RIIC_RESULT_INVALID );
+    assert( Debug_CPrintf( &lcd.vdi, 4U, 0U, "%s", "A" ) == VDI_IO_ERROR );
+    assert( Debug_CPrintf( &lcd.vdi, 0U, 20U, "%s", "A" ) == VDI_IO_ERROR );
     assert( LCD_SetCursor( &lcd, 4U, 0U ) == RIIC_RESULT_INVALID );
     assert( LCD_SetCursor( &lcd, 0U, 20U ) == RIIC_RESULT_INVALID );
     assert( writeCount == 0U );
@@ -126,7 +124,7 @@ int main( void )
     writeCount = 0U;
     nextResult = RIIC_RESULT_NACK;
     failAt = 5U;
-    assert( LCD_Cprintf( &lcd, 0U, 0U, "%s", "A" ) == RIIC_RESULT_NACK );
+    assert( Debug_CPrintf( &lcd.vdi, 0U, 0U, "%s", "A" ) == VDI_IO_ERROR );
     assert( writeCount == 5U && locked == 0U && lockCalls == unlockCalls );
 
     writeCount = 0U;

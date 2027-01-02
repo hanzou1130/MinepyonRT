@@ -83,6 +83,12 @@ else()
     include("${CMAKE_CURRENT_LIST_DIR}/cmake/GeneratedCfg.cmake")
     include("${CMAKE_CURRENT_LIST_DIR}/cmake/GeneratedSrc.cmake")
 
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/rom_usage.ps1"
+            -Map "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}.map"
+        VERBATIM)
+
     # CC-RH writes no depfile; rebuild every object when any header changes.
     file(GLOB_RECURSE PROJECT_HEADERS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h")
     set_source_files_properties(${PROJECT_SOURCES} PROPERTIES OBJECT_DEPENDS "${PROJECT_HEADERS}")

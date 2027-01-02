@@ -143,32 +143,27 @@ void Mutex_Constructor( Mutex *mutex )
 /*-------------------------------------------------------------------------------------------------
     MutexLock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexLock( Mutex *mutex )
+void MutexLock( Mutex *mutex )
 {
     uint8 i;
 
     assert( interruptDepth == 0U );
     for ( i = 0U ; i < lockCount ; i++ )
     {
-        if ( locks[ i ] == mutex )
-        {
-            return KERNEL_INVALID;
-        }
+        assert( locks[ i ] != mutex );
     }
     assert( lockCount < 8U );
     locks[ lockCount++ ] = mutex;
-    return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     MutexUnlock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexUnlock( Mutex *mutex )
+void MutexUnlock( Mutex *mutex )
 {
     assert( interruptDepth == 0U && lockCount != 0U );
     assert( locks[ lockCount - 1U ] == mutex );
     lockCount--;
-    return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -275,7 +270,6 @@ uint32 Kernel_EventWait( Kernel_Event *event , uint32 timeoutTicks )
     assert( interruptDepth == 0U && lockCount == 1U );
     assert( event == &device->event && timeoutTicks == expectedTimeout );
     assert( event->signaled == 0U && device->active != 0U );
-    assert( CSIH_Transfer( device , NULL , NULL , 1U , 1UL ) == CSIH_RESULT_BUSY );
     if ( waitScenario == 2U )
     {
         return KERNEL_TIMEOUT;

@@ -41,17 +41,6 @@ static const uint16 csigInterrupts[ 3 ] = { 27U , 28U , 57U };
 static CSIG *csigOwner;
 
 /*-------------------------------------------------------------------------------------------------
-    CSIG_Unlock
--------------------------------------------------------------------------------------------------*/
-static void CSIG_Unlock( CSIG *this )
-{
-    if ( MutexUnlock( &this->mutex ) != KERNEL_OK )
-    {
-        Kernel_Fail( );
-    }
-}
-
-/*-------------------------------------------------------------------------------------------------
     CSIG_MaskInterrupts
 -------------------------------------------------------------------------------------------------*/
 static void CSIG_MaskInterrupts( void )
@@ -317,10 +306,7 @@ uint32 CSIG_Initialize( CSIG *this , const CSIG_Config *config )
     {
         return result;
     }
-    if ( MutexLock( &this->mutex ) != KERNEL_OK )
-    {
-        return CSIG_RESULT_BUSY;
-    }
+    MutexLock( &this->mutex );
     Kernel_DI( );
     if ( ( csigOwner != this )
          && ( ( csigOwner != NULL )
@@ -330,7 +316,7 @@ uint32 CSIG_Initialize( CSIG *this , const CSIG_Config *config )
               || ( CSIG_CTL0 != 0U ) ) )
     {
         Kernel_EI( );
-        CSIG_Unlock( this );
+        MutexUnlock( &this->mutex );
         return CSIG_RESULT_BUSY;
     }
     csigOwner = this;
@@ -386,7 +372,7 @@ uint32 CSIG_Initialize( CSIG *this , const CSIG_Config *config )
     PORT_SetMode( &this->sck , PORT_MODE_PERIPHERAL );
     PORT_SetDirection( &this->sck , PORT_OUTPUT );
     this->initialized = 1U;
-    CSIG_Unlock( this );
+    MutexUnlock( &this->mutex );
     return CSIG_RESULT_OK;
 }
 
@@ -397,11 +383,7 @@ void CSIG_Destructor( CSIG *this )
 {
     uint8 i;
 
-    if ( MutexLock( &this->mutex ) != KERNEL_OK )
-    {
-        Kernel_Fail( );
-        return;
-    }
+    MutexLock( &this->mutex );
     if ( csigOwner == this )
     {
         Kernel_DI( );
@@ -422,7 +404,7 @@ void CSIG_Destructor( CSIG *this )
         csigOwner = NULL;
         Kernel_EI( );
     }
-    CSIG_Unlock( this );
+    MutexUnlock( &this->mutex );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -439,26 +421,23 @@ uint32 CSIG_Transfer( CSIG *this , const uint16 *transmit , uint16 *receive ,
     {
         return CSIG_RESULT_INVALID;
     }
-    if ( MutexLock( &this->mutex ) != KERNEL_OK )
-    {
-        return CSIG_RESULT_BUSY;
-    }
+    MutexLock( &this->mutex );
     if ( ( csigOwner != this )
          || ( this->initialized == 0U ) )
     {
-        CSIG_Unlock( this );
+        MutexUnlock( &this->mutex );
         return CSIG_RESULT_INVALID;
     }
     if ( size == 0U )
     {
-        CSIG_Unlock( this );
+        MutexUnlock( &this->mutex );
         return CSIG_RESULT_OK;
     }
     if ( Kernel_EventReset( &this->event ) != KERNEL_OK )
     {
         CSIG_CTL0 = 0U;
         this->initialized = 0U;
-        CSIG_Unlock( this );
+        MutexUnlock( &this->mutex );
         return CSIG_RESULT_KERNEL_ERROR;
     }
     Kernel_DI( );
@@ -486,6 +465,6 @@ uint32 CSIG_Transfer( CSIG *this , const uint16 *transmit , uint16 *receive ,
     }
     result = this->result;
     Kernel_EI( );
-    CSIG_Unlock( this );
+    MutexUnlock( &this->mutex );
     return result;
 }

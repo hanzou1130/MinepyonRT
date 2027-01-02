@@ -240,32 +240,27 @@ void Mutex_Constructor( Mutex *mutex )
 /*-------------------------------------------------------------------------------------------------
     MutexLock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexLock( Mutex *mutex )
+void MutexLock( Mutex *mutex )
 {
     uint8 i;
 
     assert( interruptDepth == 0UL );
     for ( i = 0U ; i < lockCount ; i++ )
     {
-        if ( locks[ i ] == mutex )
-        {
-            return KERNEL_INVALID;
-        }
+        assert( locks[ i ] != mutex );
     }
     assert( lockCount < 8U );
     locks[ lockCount++ ] = mutex;
-    return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     MutexUnlock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexUnlock( Mutex *mutex )
+void MutexUnlock( Mutex *mutex )
 {
     assert( interruptDepth == 0UL && lockCount != 0U );
     assert( locks[ lockCount - 1U ] == mutex );
     lockCount--;
-    return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------

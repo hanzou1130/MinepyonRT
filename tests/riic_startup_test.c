@@ -149,7 +149,7 @@ uint32 LCD_Transmit( LCD * device, uint8 row, const char * text )
     return RIIC_RESULT_OK;
 }
 
-uint32 LCD_Cprintf( LCD * device, uint8 row, uint8 column, const char * format, ... )
+uint32 Debug_CPrintf( VDI * device, uint8 row, uint8 column, const char * format, ... )
 {
     char formatted[ LCD_COLUMNS + 1U ];
     va_list arguments;
@@ -158,7 +158,7 @@ uint32 LCD_Cprintf( LCD * device, uint8 row, uint8 column, const char * format, 
     vsnprintf( formatted, sizeof( formatted ), format, arguments );
     va_end( arguments );
 
-    assert( device == &debugLcd && initialized != 0U );
+    assert( device == &debugLcd.vdi && initialized != 0U );
     if ( row == 1U )
     {
         assert( startEntered != 0U && column == 10U && labelCount == row + 1U );

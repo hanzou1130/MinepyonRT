@@ -10,6 +10,7 @@
     include
 -------------------------------------------------------------------------------------------------*/
 #include    "type.h"
+#include    "Debug.h"
 #include    "Kernel.h"
 #include    "LCD.h"
 #include    "ThreadA.h"
@@ -42,7 +43,7 @@ void    ThreadA( void )
     for ( ; ; )
     {
         counterA++;
-        LCD_Cprintf ( threadADisplay , 1 , 0 , "CNT: %ld" , counterA );
+        Debug_CPrintf ( &threadADisplay->vdi , 1 , 0 , "CNT: %ld" , counterA );
         Kernel_Wait ( 200 );
     }
 }

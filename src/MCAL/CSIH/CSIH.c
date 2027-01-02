@@ -56,17 +56,6 @@ static const CSIH_Unit csihUnits[ CSIH_UNIT_COUNT ] =
 static CSIH *csihOwners[ CSIH_UNIT_COUNT ];
 
 /*-------------------------------------------------------------------------------------------------
-    CSIH_Unlock
--------------------------------------------------------------------------------------------------*/
-static void CSIH_Unlock( CSIH *this )
-{
-    if ( MutexUnlock( &this->mutex ) != KERNEL_OK )
-    {
-        Kernel_Fail( );
-    }
-}
-
-/*-------------------------------------------------------------------------------------------------
     CSIH_MaskInterrupts
 -------------------------------------------------------------------------------------------------*/
 static void CSIH_MaskInterrupts( CSIH *this )
@@ -358,10 +347,7 @@ uint32 CSIH_Initialize( CSIH *this , const CSIH_Config *config )
     {
         return result;
     }
-    if ( MutexLock( &this->mutex ) != KERNEL_OK )
-    {
-        return CSIH_RESULT_BUSY;
-    }
+    MutexLock( &this->mutex );
     channel = csihUnits[ this->unit ].interruptChannel;
     Kernel_DI( );
     if ( ( csihOwners[ this->unit ] != this )
@@ -372,7 +358,7 @@ uint32 CSIH_Initialize( CSIH *this , const CSIH_Config *config )
               || ( CSIH_CTL0( this ) != 0U ) ) )
     {
         Kernel_EI( );
-        CSIH_Unlock( this );
+        MutexUnlock( &this->mutex );
         return CSIH_RESULT_BUSY;
     }
     csihOwners[ this->unit ] = this;
@@ -420,7 +406,7 @@ uint32 CSIH_Initialize( CSIH *this , const CSIH_Config *config )
     CSIH_EnablePin( &this->si , PORT_INPUT );
     CSIH_EnablePin( &this->sck , PORT_OUTPUT );
     this->initialized = 1U;
-    CSIH_Unlock( this );
+    MutexUnlock( &this->mutex );
     return CSIH_RESULT_OK;
 }
 
@@ -436,11 +422,7 @@ void CSIH_Destructor( CSIH *this )
     {
         return;
     }
-    if ( MutexLock( &this->mutex ) != KERNEL_OK )
-    {
-        Kernel_Fail( );
-        return;
-    }
+    MutexLock( &this->mutex );
     if ( csihOwners[ this->unit ] == this )
     {
         channel = csihUnits[ this->unit ].interruptChannel;
@@ -461,7 +443,7 @@ void CSIH_Destructor( CSIH *this )
         csihOwners[ this->unit ] = NULL;
         Kernel_EI( );
     }
-    CSIH_Unlock( this );
+    MutexUnlock( &this->mutex );
 }
 
 /*-------------------------------------------------------------------------------------------------
@@ -480,26 +462,23 @@ uint32 CSIH_Transfer( CSIH *this , const uint16 *transmit , uint16 *receive ,
     {
         return CSIH_RESULT_INVALID;
     }
-    if ( MutexLock( &this->mutex ) != KERNEL_OK )
-    {
-        return CSIH_RESULT_BUSY;
-    }
+    MutexLock( &this->mutex );
     if ( ( csihOwners[ this->unit ] != this )
          || ( this->initialized == 0U ) )
     {
-        CSIH_Unlock( this );
+        MutexUnlock( &this->mutex );
         return CSIH_RESULT_INVALID;
     }
     if ( size == 0U )
     {
-        CSIH_Unlock( this );
+        MutexUnlock( &this->mutex );
         return CSIH_RESULT_OK;
     }
     if ( Kernel_EventReset( &this->event ) != KERNEL_OK )
     {
         CSIH_CTL0( this ) = 0U;
         this->initialized = 0U;
-        CSIH_Unlock( this );
+        MutexUnlock( &this->mutex );
         return CSIH_RESULT_KERNEL_ERROR;
     }
     channel = csihUnits[ this->unit ].interruptChannel;
@@ -533,6 +512,6 @@ uint32 CSIH_Transfer( CSIH *this , const uint16 *transmit , uint16 *receive ,
     }
     result = this->result;
     Kernel_EI( );
-    CSIH_Unlock( this );
+    MutexUnlock( &this->mutex );
     return result;
 }

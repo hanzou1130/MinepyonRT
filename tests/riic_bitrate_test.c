@@ -85,7 +85,7 @@ static uint8 transferWaits;
 /*-------------------------------------------------------------------------------------------------
     MutexLock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexLock( Mutex *mutex )
+void MutexLock( Mutex *mutex )
 {
     assert( mockPsw == 0U );
     if ( mutex == &portMutex )
@@ -96,32 +96,28 @@ uint32 MutexLock( Mutex *mutex )
     else if ( mutex == &riicDevice.transferMutex || mutex == &riic0Device.transferMutex )
     {
         uint8 index = mutex == &riicDevice.transferMutex ? 0U : 1U;
-        if ( transferLocked[ index ] != 0U )
+        if ( ( transferLocked[ index ] != 0U )
+             && ( simulateTransferWait != 0U ) )
         {
-            if ( simulateTransferWait == 0U )
-            {
-                return KERNEL_INVALID;
-            }
             assert( index == 0U && riicOwned != 0U );
             simulateTransferWait = 0U;
             transferWaits++;
             riicOwned = 0U;
             transferLocked[ index ] = 0U;
         }
-        transferLocked[ index ] = 1U;
+        transferLocked[ index ]++;
     }
     else
     {
         assert( mutex == &riicMutex && riicLocked == 0U );
         riicLocked = 1U;
     }
-    return KERNEL_OK;
 }
 
 /*-------------------------------------------------------------------------------------------------
     MutexUnlock
 -------------------------------------------------------------------------------------------------*/
-uint32 MutexUnlock( Mutex *mutex )
+void MutexUnlock( Mutex *mutex )
 {
     assert( mockPsw == 0U );
     if ( mutex == &portMutex )
@@ -133,14 +129,13 @@ uint32 MutexUnlock( Mutex *mutex )
     {
         uint8 index = mutex == &riicDevice.transferMutex ? 0U : 1U;
         assert( transferLocked[ index ] != 0U );
-        transferLocked[ index ] = 0U;
+        transferLocked[ index ]--;
     }
     else
     {
         assert( mutex == &riicMutex && riicLocked != 0U );
         riicLocked = 0U;
     }
-    return KERNEL_OK;
 }
 
 uint8 Kernel_IsThreadContext( void )

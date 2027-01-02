@@ -39,6 +39,7 @@ struct VDI
     uint32 ( *Transmit )( VDI *this , const char * text );
     uint32 ( *Receive  )( VDI *this ,       char * text , uint32 size );
     void * context;
+    uint32 ( *TransmitAt )( VDI *this , uint8 x , uint8 y , const char * text );
 };
 
 /*-------------------------------------------------------------------------------------------------
@@ -47,5 +48,7 @@ struct VDI
 /* Object and text pointers must be valid. */
 uint32 VDI_Transmit ( VDI *this , const char * text );
 uint32 VDI_Receive  ( VDI *this ,       char * text , uint32 size );
+/* x is the row and y is the column, both starting at 0. */
+uint32 VDI_TransmitAt( VDI *this , uint8 x , uint8 y , const char * text );
 
 #endif
