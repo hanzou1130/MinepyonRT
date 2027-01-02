@@ -42,6 +42,7 @@ static void SR04_Callback( void *context )
     {
         this->captureValue = TAUJ_GetReload( &this->capture );
         this->result = SR04_OK;
+        Kernel_EventSignalFromISR( &this->event );
     }
 }
 
@@ -55,6 +56,7 @@ static void SR04_TimeoutCallback( void *context )
     if ( this->result == SR04_MEASURING )
     {
         this->result = SR04_TIMEOUT;
+        Kernel_EventSignalFromISR( &this->event );
     }
 }
 
@@ -76,6 +78,7 @@ void SR04_Constructor( SR04 *this )
 {
     this->captureValue = 0UL;
     this->result = SR04_TIMEOUT;
+    Kernel_EventInit          ( &this->event );
     PORT_Constructor          ( &this->trigger , SR04_PORT        , SR04_TRIGGER_PIN  , PORT_OUTPUT );
     PORT_Constructor          ( &this->echo    , SR04_PORT        , SR04_ECHO_PIN     , PORT_INPUT  );
     TAUJ_Constructor          ( &this->capture , SR04_TIMER_UNIT  , SR04_CAPTURE_CHANNEL );
@@ -104,17 +107,20 @@ void SR04_Constructor( SR04 *this )
 uint32  SR04_Measure( SR04 *this , uint32 *distanceCm )
 {
     uint64  ticks;
+    uint32  waitResult;
 
     this->result = SR04_MEASURING;
     TAUJ_StartInput( &this->capture );
     TAUJ_StartInput( &this->timeout );
     SR04_Trigger( this );
-    while ( this->result == SR04_MEASURING )
-    {
-    }
+    waitResult = Kernel_EventWait( &this->event , KERNEL_EVENT_WAIT_FOREVER );
 
     TAUJ_Stop( &this->timeout );
     TAUJ_Stop( &this->capture );
+    if ( waitResult != KERNEL_OK )
+    {
+        return SR04_ERROR;
+    }
     if ( this->result == SR04_TIMEOUT )
     {
         return SR04_TIMEOUT;

@@ -156,6 +156,7 @@ void ThreadENC( void )
     int32 countDifference;
     int32 countRemainder;
     int32 displayCount;
+    int32 lcdCount;
 
     previousCount = 0U;
     countRemainder = 0;
@@ -189,6 +190,7 @@ void ThreadENC( void )
         return;
     }
     PORT_Write( &threadEncLed , PORT_LEVEL_HIGH );
+    lcdCount = displayCount + 1;
 
     for ( ; ; )
     {
@@ -213,13 +215,17 @@ void ThreadENC( void )
         displayCount += countRemainder / ( int32 )THREAD_ENC_COUNTS_PER_NOTCH;
         countRemainder %= ( int32 )THREAD_ENC_COUNTS_PER_NOTCH;
         ThreadENC_SaveRetention( previousCount, displayCount, countRemainder );
-        if ( LCD_Cprintf( threadEncDisplay, THREAD_ENC_LCD_ROW, 0U,
-                          "ENC: %+ld ", ( long )displayCount ) != RIIC_RESULT_OK )
+        if ( displayCount != lcdCount )
         {
-            PORT_Write( &threadEncLed , PORT_LEVEL_LOW );
-            ENC_Destructor( &threadEncoder );
-            Kernel_Fail( );
-            return;
+            lcdCount = displayCount;
+            if ( LCD_Cprintf( threadEncDisplay, THREAD_ENC_LCD_ROW, 0U,
+                              "ENC: %+ld ", ( long )displayCount ) != RIIC_RESULT_OK )
+            {
+                PORT_Write( &threadEncLed , PORT_LEVEL_LOW );
+                ENC_Destructor( &threadEncoder );
+                Kernel_Fail( );
+                return;
+            }
         }
         if ( Kernel_Wait( THREAD_ENC_INTERVAL_TICKS ) != KERNEL_OK )
         {

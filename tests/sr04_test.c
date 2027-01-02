@@ -21,6 +21,7 @@ static ICU_CCALLBACK captureCallback;
 static void *captureContext;
 static ICU_CCALLBACK timeoutCallback;
 static void *timeoutContext;
+static uint32 signalCount;
 
 enum
 {
@@ -31,6 +32,27 @@ enum
     DUPLICATE_CAPTURE,
     CAPTURE_DURING_TRIGGER
 };
+
+void Kernel_EventInit( Kernel_Event *event )
+{
+    event->signaled = 0U;
+}
+
+uint32 Kernel_EventSignalFromISR( Kernel_Event *event )
+{
+    event->signaled = 1U;
+    signalCount++;
+    return KERNEL_OK;
+}
+
+uint32 Kernel_EventWait( Kernel_Event *event, uint32 timeoutTicks )
+{
+    assert( timeoutTicks == KERNEL_EVENT_WAIT_FOREVER );
+    assert( event->signaled != 0U && signalCount == 1U );
+    event->signaled = 0U;
+    signalCount = 0U;
+    return KERNEL_OK;
+}
 
 void PORT_Constructor( PORT *port, uint8 channel, uint8 pin, uint8 dir )
 {

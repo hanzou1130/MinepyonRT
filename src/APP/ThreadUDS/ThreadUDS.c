@@ -46,7 +46,9 @@ void ThreadUDS( void )
     uint32 elapsed;
     uint32 distance;
     uint32 result;
+    uint32 lcdDistance;
 
+    lcdDistance = 0xFFFFFFFFUL;
     for ( ; ; )
     {
         start = Kernel_GetTicks( );
@@ -54,15 +56,26 @@ void ThreadUDS( void )
         switch ( result )
         {
             case SR04_OK:
-                LCD_Cprintf( threadUdsDisplay, THREAD_UDS_LCD_ROW, 0U, "UDS: %3lu cm         ", ( unsigned long )distance );
             break;
         case SR04_TIMEOUT:
         case SR04_OUT_OF_RANGE:
-            LCD_Cprintf( threadUdsDisplay , THREAD_UDS_LCD_ROW , 0U , "UDS: --- cm         " );
+            distance = 0U;
             break;
         default:
             Kernel_Fail( );
             return;
+        }
+        if ( distance != lcdDistance )
+        {
+            lcdDistance = distance;
+            if ( distance != 0U )
+            {
+                LCD_Cprintf( threadUdsDisplay, THREAD_UDS_LCD_ROW, 0U, "UDS: %3lu cm         ", ( unsigned long )distance );
+            }
+            else
+            {
+                LCD_Cprintf( threadUdsDisplay , THREAD_UDS_LCD_ROW , 0U , "UDS: --- cm         " );
+            }
         }
 
         elapsed = Kernel_GetTicks( ) - start;

@@ -46,6 +46,7 @@ static uint32 failCalls;
 static uint32 initializeResult;
 static uint32 startResult;
 static uint32 lcdResult;
+static uint32 lcdCalls;
 static uint32 blueOnCalls;
 static uint8 encoderRunning;
 static uint8 ledOn;
@@ -168,6 +169,7 @@ uint32 LCD_Cprintf( LCD *lcd, uint8 row, uint8 column, const char *format, ... )
     assert( lcd == &display && row == 3U && column == 0U && ledOn != 0U );
     assert( countCalls <= activeSampleCount );
     assert( strcmp( formatted, activeExpectedMessages[ countCalls - 1U ] ) == 0 );
+    lcdCalls++;
     return lcdResult;
 }
 
@@ -225,6 +227,7 @@ int main( void )
     assert( initializeCalls == 1U && startCalls == 1U );
     assert( countCalls == activeSampleCount );
     assert( waitCalls == countCalls );
+    assert( lcdCalls == 7U );
     assert( destructorCalls == 1U && failCalls == 1U );
     assert( blueOnCalls == 1U && ledOn == 0U );
     assert( ThreadENC_Retention.magic == THREAD_ENC_RETENTION_MAGIC );
